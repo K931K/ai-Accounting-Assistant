@@ -11,7 +11,7 @@
 import logging
 from dataclasses import dataclass
 
-from pymysql.connections import Connection
+from app.core.database import Connection
 
 from app import operations
 from app.ai import client, dify, tasks

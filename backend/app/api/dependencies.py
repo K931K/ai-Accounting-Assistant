@@ -3,7 +3,7 @@
 from typing import Annotated
 
 from fastapi import Depends
-from pymysql.connections import Connection
+from app.core.database import Connection
 
 from app.core.database import get_conn
 
