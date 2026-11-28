@@ -20,9 +20,8 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from pymysql import DataError, MySQLError
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from sqlite3 import DatabaseError, Error as SQLiteError, IntegrityError
+from sqlite3 import  Error as SQLiteError, IntegrityError
 
 
 logger = logging.getLogger(__name__)
@@ -147,8 +146,8 @@ def register_error_handlers(app: FastAPI) -> None:
             headers=exc.headers,
         )
 
-    @app.exception_handler(DataError)
-    async def _integrity_error(_: Request, exc: DataError) -> JSONResponse:
+    @app.exception_handler(IntegrityError)
+    async def _integrity_error(_: Request, exc: IntegrityError) -> JSONResponse:
         """数据库字段超范围（例如金额溢出 decimal(10,2)）转成 400。
 
         这里只回业务文案，不回 SQL 细节，避免把表结构暴露给调用方。
@@ -164,7 +163,7 @@ def register_error_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(SQLiteError)
-    async def _db_error(_: Request, exc: MySQLError) -> JSONResponse:
+    async def _db_error(_: Request, exc: SQLiteError) -> JSONResponse:
         """其余数据库错误统一 503，调用方可以按 code 提示稍后重试。"""
         locked = "database is locked" in str(exc).lower()
         logger.error("数据库操作失败：%s", exc)
