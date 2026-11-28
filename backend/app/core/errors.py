@@ -22,6 +22,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from pymysql import DataError, MySQLError
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from sqlite3 import DatabaseError, Error as SQLiteError, IntegrityError
+
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +148,7 @@ def register_error_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(DataError)
-    async def _data_error(_: Request, exc: DataError) -> JSONResponse:
+    async def _integrity_error(_: Request, exc: DataError) -> JSONResponse:
         """数据库字段超范围（例如金额溢出 decimal(10,2)）转成 400。
 
         这里只回业务文案，不回 SQL 细节，避免把表结构暴露给调用方。
@@ -154,20 +156,21 @@ def register_error_handlers(app: FastAPI) -> None:
         logger.warning("数据库字段超范围：%s", exc)
         body = ErrorResponse(
             code="DATA_OUT_OF_RANGE",
-            message="数据超出允许范围，请检查金额或时间",
+            message="数据不符合约束，请检查金额、时间或类别",
         )
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
             content=body.model_dump(),
         )
 
-    @app.exception_handler(MySQLError)
+    @app.exception_handler(SQLiteError)
     async def _db_error(_: Request, exc: MySQLError) -> JSONResponse:
         """其余数据库错误统一 503，调用方可以按 code 提示稍后重试。"""
+        locked = "database is locked" in str(exc).lower()
         logger.error("数据库操作失败：%s", exc)
         body = ErrorResponse(
-            code="DATABASE_UNAVAILABLE",
-            message="数据库暂不可用，请稍后重试",
+            code="DATABASE_BUSY" if locked else "DATABASE_UNAVAILABLE",
+            message="数据库正被写入，请稍后重试" if locked else "数据库暂不可用，请稍后重试",
         )
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

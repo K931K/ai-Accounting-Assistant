@@ -22,19 +22,19 @@ def ensure_utc(value: datetime) -> datetime:
 _CENTS = Decimal("0.01")
 
 
-def _to_amount(cents: int) -> Decimal:
+def _to_amount(cents: int) -> float:
     """金额从「分」转成入库的「元」，保留两位小数。"""
-    return (Decimal(cents) / 100).quantize(_CENTS)
+    return float(Decimal(cents) / 100).quantize(_CENTS)
 
 
-def _to_cents(amount: Decimal | None) -> int | None:
+def _to_cents(amount) -> int | None:
     """金额从库里的「元」转回接口用的「分」；空值原样返回 None。"""
     if amount is None:
         return None
     return int((Decimal(amount) * 100).to_integral_value(rounding=ROUND_HALF_UP))
 
 
-def _to_db_datetime(value: datetime | None) -> datetime | None:
+def _to_db_datetime(value: datetime | None) -> str| None:
     """带时区的时间转成入库用的 naive UTC。
 
     MySQL 的 DATETIME 不存时区，统一按 UTC 落库，读出来再补 UTC，
@@ -42,11 +42,13 @@ def _to_db_datetime(value: datetime | None) -> datetime | None:
     """
     if value is None:
         return None
-    return value.astimezone(UTC).replace(tzinfo=None)
+    return value.astimezone(UTC).replace(tzinfo=None).isoformat(sep=" ")
 
 
-def _from_db_datetime(value: datetime | None) -> datetime | None:
+def _from_db_datetime(value) -> datetime | None:
     """库里的 naive UTC 补上 UTC 时区，供 Pydantic 响应模型序列化。"""
     if value is None:
         return None
+    if isinstance(value, str):
+        return datetime.fromisoformat(value).replace(tzinfo=UTC)
     return value.replace(tzinfo=UTC)
