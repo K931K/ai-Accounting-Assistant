@@ -144,30 +144,36 @@ def delete_transaction(conn: Connection, transaction_id: int) -> bool:
     return affected > 0
 
 
-def list_transactions(
-    conn: Connection,
+# 商户模糊匹配显式声明反斜杠为转义符，避免 sql_mode 含 NO_BACKSLASH_ESCAPES 时通配行为变化。
+_LIKE_ESCAPE = " ESCAPE '\\\\'"
+
+
+def _like_pattern(keyword: str) -> str:
+    """把商户关键词转成包含匹配的 LIKE 模式。
+
+    转义反斜杠、%、_ 三个特殊字符，保证关键词里的「%」「_」按字面匹配而不是通配。
+    """
+    escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def _transaction_where(
     *,
+    category: Category | None = None,
+    merchant_like: str | None = None,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
-    category: Category | None = None,
-    limit: int = 20,
-    offset: int = 0,
-) -> tuple[list[TransactionRow], int]:
-    """按时间和类别筛选 transactions，返回当前页与总数。
+) -> tuple[str, list[object]]:
+    """拼出 transactions 查询的 WHERE 子句与参数。
 
     参数:
-        date_from / date_to: 可选的时间边界，已转 UTC；闭区间。
         category: 可选类别。
-        limit / offset: 分页参数，由 TransactionQuery 限制 limit 1~100、offset >= 0。
+        merchant_like: 商户关键词，按包含匹配；空值表示不限。
+        date_from / date_to: 可选时间边界，已转 UTC；闭区间。
 
     返回:
-        (当前页 Transaction 列表, 符合筛选条件的总条数)。
-
-    SQL:
-        先 COUNT(*) 得到 total，再执行带排序和分页的 SELECT；
-        排序为 occurred_at DESC, id DESC，保证同一时间的账目分页稳定。
+        (SQL 片段, 参数列表)；没有条件时片段为空字符串。
     """
-    # conditions 收集非空条件，COUNT 和 SELECT 复用同一组。
     conditions: list[str] = []
     params: list[object] = []
     if date_from is not None:
@@ -179,7 +185,45 @@ def list_transactions(
     if category is not None:
         conditions.append("category = %s")
         params.append(category.value)
+    if merchant_like:
+        conditions.append(f"merchant LIKE %s{_LIKE_ESCAPE}")
+        params.append(_like_pattern(merchant_like))
     where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+    return where, params
+
+
+def list_transactions(
+    conn: Connection,
+    *,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    category: Category | None = None,
+    merchant_like: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
+) -> tuple[list[TransactionRow], int]:
+    """按时间、类别和商户筛选 transactions，返回当前页与总数。
+
+    参数:
+        date_from / date_to: 可选的时间边界，已转 UTC；闭区间。
+        category: 可选类别。
+        merchant_like: 可选商户关键词，按包含匹配；空值表示不限。
+        limit / offset: 分页参数，由 TransactionQuery 限制 limit 1~100、offset >= 0。
+
+    返回:
+        (当前页 Transaction 列表, 符合筛选条件的总条数)。
+
+    SQL:
+        先 COUNT(*) 得到 total，再执行带排序和分页的 SELECT；
+        排序为 occurred_at DESC, id DESC，保证同一时间的账目分页稳定。
+    """
+    # COUNT 和 SELECT 复用同一组 WHERE 条件与参数。
+    where, params = _transaction_where(
+        category=category,
+        merchant_like=merchant_like,
+        date_from=date_from,
+        date_to=date_to,
+    )
 
     with conn.cursor() as cur:
         cur.execute(f"SELECT COUNT(*) AS total FROM transactions{where}", params)
@@ -199,11 +243,13 @@ def category_totals(
     *,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
+    merchant_like: str | None = None,
 ) -> tuple[list[CategoryTotal], int]:
     """按 category 聚合 transactions，返回各类汇总和总支出。
 
     参数:
         date_from / date_to: 可选的时间边界，已转 UTC。
+        merchant_like: 可选商户关键词，按包含匹配；空值表示不限。
 
     返回:
         (CategoryTotal 列表, 总支出分)。列表按 total_cents 降序；
@@ -213,15 +259,11 @@ def category_totals(
         SELECT category, SUM(amount), COUNT(*)
         ... WHERE ... GROUP BY category
     """
-    conditions: list[str] = []
-    params: list[object] = []
-    if date_from is not None:
-        conditions.append("occurred_at >= %s")
-        params.append(_to_db_datetime(date_from))
-    if date_to is not None:
-        conditions.append("occurred_at <= %s")
-        params.append(_to_db_datetime(date_to))
-    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+    where, params = _transaction_where(
+        merchant_like=merchant_like,
+        date_from=date_from,
+        date_to=date_to,
+    )
 
     with conn.cursor() as cur:
         cur.execute(
@@ -242,6 +284,44 @@ def category_totals(
     ]
     items.sort(key=lambda item: item.total_cents, reverse=True)
     return items, sum(item.total_cents for item in items)
+
+
+def totals(
+    conn: Connection,
+    *,
+    category: Category | None = None,
+    merchant_like: str | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+) -> tuple[int, int]:
+    """按条件汇总 transactions，返回合计金额与笔数。
+
+    参数:
+        category: 可选类别。
+        merchant_like: 可选商户关键词，按包含匹配；空值表示不限。
+        date_from / date_to: 可选时间边界，已转 UTC；闭区间。
+
+    返回:
+        (合计金额「分」, 笔数)；没有命中时返回 (0, 0)。
+
+    SQL:
+        SELECT COALESCE(SUM(amount), 0), COUNT(*) FROM transactions WHERE ...
+        聚合在数据库内完成，调用方拿到的金额来自 SQL 而不是本地求和。
+    """
+    where, params = _transaction_where(
+        category=category,
+        merchant_like=merchant_like,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    with conn.cursor() as cur:
+        cur.execute(
+            f"SELECT COALESCE(SUM(amount), 0) AS total_amount, COUNT(*) AS count "
+            f"FROM transactions{where}",
+            params,
+        )
+        row = cur.fetchone()
+    return _to_cents(row["total_amount"]) or 0, int(row["count"])
 
 
 def _row_to_budget(row: dict) -> BudgetRow:
@@ -384,7 +464,10 @@ def get_or_create_chat_session(conn: Connection, session_id: str | None) -> Chat
 
 
 def set_chat_conversation_id(conn: Connection, session_id: str, conversation_id: str) -> None:
-    """保存 Dify 返回的 conversation_id，并刷新 updated_at。"""
+    """保存外部会话平台返回的 conversation_id，并刷新 updated_at。
+
+    当前只走兼容接口，没有调用方；保留是为了以后接外部会话平台时不用改表。
+    """
     now = _to_db_datetime(datetime.now(UTC))
     with conn.cursor() as cur:
         cur.execute(

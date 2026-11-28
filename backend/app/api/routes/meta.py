@@ -26,7 +26,7 @@ def ai_status() -> AiStatusResponse:
     """返回当前模型配置，供前端显示「AI 已接入 / 规则模式」。"""
     return AiStatusResponse(
         configured=client.configured(),
-        provider=client.provider(),
+        provider="openai",
         model=client.model_name(),
         vision_model=client.vision_model_name(),
         vision_configured=client.vision_configured(),

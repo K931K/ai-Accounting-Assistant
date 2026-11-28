@@ -10,7 +10,7 @@
 
 - Python 3.11+
 - FastAPI + Pydantic v2
-- 大模型：OpenAI 兼容接口，或 Dify 工作流（`AI_PROVIDER` 切换）
+- 大模型：OpenAI 兼容接口（默认 DeepSeek 官方地址）
 - PyMySQL + MySQL 8
 - Uvicorn
 - Streamlit（前端页面）
@@ -25,8 +25,8 @@
 - 接口统一使用 `snake_case`；金额以「分」为单位存储，时间统一使用 UTC。
 - 错误响应统一为 `{code, message, detail}`，参数校验、404、405 使用同一结构。
 - 已提供小票/支付截图上传接口：校验文件类型与大小后交给视觉模型抽取，未配置视觉模型时返回空草稿由用户补全。
-- 大模型走 OpenAI 兼容接口，也可切到 Dify 工作流；配置项见 `backend/.env.example`，接入状态可查 `GET /ai/status`。
-- 智能助手支持多轮对话：Dify 对话应用或兼容接口（历史由后端保存并随请求带上），都不可用时退回本地单轮解析。
+- 大模型走 OpenAI 兼容接口；配置项见 `backend/.env.example`，接入状态可查 `GET /ai/status`。
+- 智能助手支持多轮对话：后端把历史随请求带给模型，模型不可用时退回本地单轮解析。
 - Streamlit 前端位于 `frontend/`，覆盖记账、查账、统计、预算与智能助手五个功能区。
 - 服务启动后可访问 `/docs` 查看交互式接口文档，`GET /openapi.json` 可取完整契约。
 
@@ -53,10 +53,18 @@ ai-Accounting-Assistant/
 │   │   │   ├── database.py         # 连接、建库建表与补列
 │   │   │   └── errors.py           # 统一错误结构 {code, message, detail}
 │   │   ├── ai/
-│   │   │   ├── client.py           # 模型调用：传输重试 + 兼容接口 + 字段清洗
-│   │   │   ├── dify.py             # Dify 接入：任务工作流、文件上传、对话应用
-│   │   │   ├── tasks.py            # 抽取任务：一句话记账、查账解析、小票识别、规则兜底
-│   │   │   └── chat.py             # 多轮对话：Dify / 兼容接口 / 本地兜底三路降级
+│   │   │   ├── client.py           # 模型传输与协议：超时、重试、错误归类、响应解析
+│   │   │   ├── cleaning.py         # 模型输出字段清洗
+│   │   │   ├── prompts.py          # 提示词与渲染
+│   │   │   ├── rules.py            # 无模型时的规则兜底
+│   │   │   ├── text_extract.py     # 一句话记账抽取
+│   │   │   ├── receipt_extract.py  # 小票识别
+│   │   │   ├── query_parse.py      # 查账问句解析
+│   │   │   ├── chat.py             # 多轮对话编排与本地兜底
+│   │   │   ├── memory.py           # 多轮历史窗口
+│   │   │   ├── agent.py            # 多轮查账工具调用循环
+│   │   │   ├── tools.py            # 查账工具 schema 与分发
+│   │   │   └── tool_queries.py     # 查账工具执行与参数校验
 │   │   ├── models.py               # 类别与来源枚举、数据库行结构
 │   │   ├── schemas.py              # 接口请求与响应模型
 │   │   ├── operations.py           # 全部 SQL 与数据库行映射
@@ -143,7 +151,7 @@ python -m venv .venv
 |---|---|---|
 | `AI_BASE_URL` | `https://api.deepseek.com/v1` | OpenAI 兼容地址 |
 | `AI_MODEL` | `deepseek-flash` | 文本与图片共用这一个模型 |
-| `AI_TIMEOUT` / `AI_RETRIES` | `20` / `2` | 超时（秒）与重试次数 |
+| `AI_TIMEOUT` / `AI_RETRIES` | `15` / `1` | 单次请求超时（秒）与重试次数；对话里的工具循环另用更短的预算 |
 | `AI_THINKING` | 关闭思考 | 设 `on` 打开深度思考 |
 
 ## 待开发领域

@@ -8,7 +8,13 @@ from app import operations
 from app.ai import chat as ai_chat
 from app.api.dependencies import ConnDep
 from app.core.errors import VALIDATION_ERROR_RESPONSES, ApiError, ErrorResponse
-from app.schemas import ChatMessage, ChatRequest, ChatResponse, SessionHistory
+from app.schemas import (
+    ChatAction,
+    ChatMessage,
+    ChatRequest,
+    ChatResponse,
+    SessionHistory,
+)
 
 agent_router = APIRouter(
     prefix="/agent",
@@ -26,7 +32,8 @@ def chat(payload: ChatRequest, conn: ConnDep) -> ChatResponse:
         conn: 请求级连接。
 
     返回:
-        ChatResponse：回复文本、生成方式与会话标识；下一轮把 session_id 带回来即可。
+        ChatResponse：回复文本、生成方式、本轮工具调用记录与会话标识；
+        下一轮把 session_id 带回来即可。
     """
     reply = ai_chat.chat(conn, payload.message, payload.session_id)
     return ChatResponse(
@@ -34,6 +41,7 @@ def chat(payload: ChatRequest, conn: ConnDep) -> ChatResponse:
         conversation_id=reply.conversation_id,
         reply=reply.reply,
         engine=reply.engine,
+        actions=[ChatAction(**item) for item in reply.actions],
     )
 
 

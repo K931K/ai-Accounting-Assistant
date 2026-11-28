@@ -1,6 +1,6 @@
 # AI 记账助手 · 方案设计文档
 
-> 对应代码：`main` · 最后更新：2026-11-25
+> 对应代码：`main` · 最后更新：2026-11-28
 > 本文随功能迭代同步维护；与实现不一致时以代码为准，并回头修正本文。
 
 ## 1. 选题与场景
@@ -24,13 +24,12 @@ flowchart LR
     F -->|HTTP + JSON| B[FastAPI 后端<br/>backend/app]
     B --> D[(MySQL 8<br/>ledger 库)]
     B -->|OpenAI 兼容接口| M[DeepSeek<br/>文本 / 视觉模型]
-    B -->|可选| Y[Dify 工作流<br/>抽取 / 多轮对话]
 ```
 
 - **前端**：Streamlit 单页应用，五个功能区（记账 / 查账 / 统计 / 预算 / 智能助手），所有数据通过后端接口读写，前端不保存业务数据。
 - **后端**：FastAPI 提供 REST 接口，负责参数校验、业务编排、数据库读写与模型调用；启动时自动建库建表。
 - **存储**：MySQL 8，原生 SQL，不使用 ORM。
-- **AI 能力**：文本抽取、自然语言查账、小票识别走 OpenAI 兼容接口（默认 DeepSeek），也可切换到 Dify 工作流；多轮对话优先 Dify，其次 OpenAI 兼容，最后退回本地解析。
+- **AI 能力**：文本抽取、自然语言查账、小票识别与多轮对话统一走 OpenAI 兼容接口（默认 DeepSeek），模型不可用时逐级降级到规则与本地解析。
 
 统一约定：
 
@@ -47,14 +46,28 @@ flowchart LR
 
 | 模块 | 职责 |
 |---|---|
-| `main.py` | 应用入口：lifespan 里初始化数据库、注册 CORS 与统一异常处理、挂载六个路由 |
-| `api.py` | HTTP 层：Pydantic 请求/响应模型 + 全部路由（记账、查账、小票、统计、预算、助手） |
-| `db.py` | 存储层：MySQL 连接、按请求注入连接、`init_db()` 建库建表补列、全部原生 SQL |
-| `ai_client.py` | 模型调用：超时/重试/错误归类，OpenAI 兼容接口；模型输出字段清洗 |
-| `ai_tasks.py` | 三类抽取任务：一句话记账、小票识别、查账意图解析；模型不可用时走规则兜底 |
-| `ai_chat.py` | 多轮对话编排：Dify → OpenAI 兼容 → 本地解析 三级降级，会话落库 |
-| `dify.py` | Dify 接入：任务工作流、文件上传、对话应用 |
-| `error.py` | 统一错误结构与异常处理器 |
+| `main.py` | 应用入口：lifespan 里初始化数据库、注册 CORS 与统一异常处理、挂载路由 |
+| `api/routes/` | HTTP 层：一个业务一个文件（记账、查账、小票、统计、预算、助手、元数据） |
+| `api/dependencies.py` | 路由依赖：请求级数据库连接 |
+| `core/config.py` | 配置：数据库参数、建表脚本路径、版本号 |
+| `core/database.py` | 连接、建库建表与补列 |
+| `core/errors.py` | 统一错误结构 `{code, message, detail}` 与异常处理器 |
+| `models.py` | 类别与来源枚举、数据库行结构 |
+| `schemas.py` | 接口请求与响应模型 |
+| `operations.py` | 存储层：全部原生 SQL 与行映射 |
+| `utils.py` | 时区校验、金额元分换算 |
+| `ai/client.py` | 模型传输与协议：超时/重试/错误归类，OpenAI 兼容接口；响应解析 |
+| `ai/cleaning.py` | 模型输出字段清洗：金额、时间、类别、商户、置信度 |
+| `ai/prompts.py` | 提示词与渲染：抽取模板、类别清单、参考时间、查账助手系统提示 |
+| `ai/rules.py` | 无模型时的规则兜底：关键词判类别、正则取金额与时间 |
+| `ai/text_extract.py` | 一句话记账：模型抽取、字段校验与修复重试 |
+| `ai/receipt_extract.py` | 小票识别：视觉模型抽取与字段清洗 |
+| `ai/query_parse.py` | 查账问句解析：类别、时间区间与意图 |
+| `ai/chat.py` | 多轮对话编排：模型查账 → 本地解析两级降级，会话落库 |
+| `ai/memory.py` | 多轮历史窗口：取最近消息作为模型上下文 |
+| `ai/agent.py` | 多轮查账：function calling 工具循环 |
+| `ai/tools.py` | 查账工具 schema 与分发 |
+| `ai/tool_queries.py` | 查账工具执行：参数校验与 SQL 查询 |
 
 ### 前端（`frontend/`）
 
@@ -90,7 +103,7 @@ flowchart LR
 ```text
 用户输入文本或上传图片
   → POST /transactions/parse 或 /receipts/parse
-  → ai_tasks 调模型抽取（失败降级规则）
+  → ai/text_extract.py、ai/receipt_extract.py 调模型抽取（失败降级规则）
   → 返回草稿：金额、商户、类别、时间、missing_fields、engine
   → 前端展示可编辑预览表单，未识别字段标 ⚠️
   → 用户确认后 POST /transactions 落库
@@ -121,7 +134,7 @@ GET /budgets?month=2026-11
 
 ### 5.4 多轮助手
 
-按可用性三级降级：Dify 对话应用（上下文交给 Dify）→ OpenAI 兼容接口（后端带历史消息）→ 本地单轮解析（至少把这句话解析成一笔草稿）。无论哪一级，记账写入仍走"草稿 → 确认"。
+按可用性两级降级：OpenAI 兼容接口（后端带历史消息）→ 本地单轮解析（至少把这句话解析成一笔草稿）。无论哪一级，记账写入仍走"草稿 → 确认"。
 
 ## 6. AI 能力与降级策略
 
@@ -153,7 +166,7 @@ GET /budgets?month=2026-11
 |---|---|---|
 | Docker 一键编排 | 需要同时编排 MySQL、后端、前端三个容器，时间不足 | 提供 `docker-compose.yml` 与数据卷说明 |
 | 批量删除与撤销 | 优先级低于核心链路 | 前端多选 + 软删除 |
-| 自动化测试 | 目前只有手工测试报告与 `check_ai.py` 自检 | 补 pytest 覆盖四类接口 |
+| 自动化测试 | 手工测试报告与 `check_ai.py` 自检 | 暂不引入测试框架，按手工用例回归 |
 | 视觉模型识别率 | 缺少真实小票样本 | 收集样本后评估并调整提示词 |
 
 ## 9. 小结

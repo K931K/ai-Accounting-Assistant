@@ -42,7 +42,7 @@ app = FastAPI(
         {"name": "记账", "description": "解析、保存与查询账目"},
         {"name": "查账", "description": "自然语言提问，返回查询条件或直接给结果"},
         {"name": "小票识别", "description": "上传小票或支付截图，生成待确认的草稿"},
-        {"name": "智能助手", "description": "多轮对话：由 Dify 或兼容接口维护上下文，本地兜底单轮解析"},
+        {"name": "智能助手", "description": "多轮对话：后端带历史调用兼容接口，本地兜底单轮解析"},
         {"name": "统计", "description": "按类别汇总支出"},
         {"name": "预算", "description": "按月设置预算并判断是否接近或超出上限"},
         {"name": "元数据", "description": "类别下拉框等基础数据"},

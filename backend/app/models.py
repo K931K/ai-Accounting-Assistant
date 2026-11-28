@@ -68,7 +68,7 @@ class BudgetRow:
 class ChatSession:
     """chat_sessions 表的一行。
 
-    conversation_id 是 Dify 侧的会话标识，为空表示还没产生过对话。
+    conversation_id 预留给外部会话平台，当前纯兼容接口下恒为空。
     """
 
     session_id: str
