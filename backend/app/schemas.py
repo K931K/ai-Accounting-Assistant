@@ -6,7 +6,7 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.models import Category, Source
+from app.models import Category, Direction, IncomeCategory, Source
 from app.utils import APP_TZ, MAX_AMOUNT_CENTS, ensure_utc
 
 class DateRangeQuery(BaseModel):
@@ -80,10 +80,15 @@ class TransactionDraft(BaseModel):
 
     draft_id: str = Field(..., description="草稿 id，提交时回传")
     source: Source = Field(..., description="来源：text=一句话，receipt=小票图片")
+    direction: Direction = Field(
+        Direction.EXPENSE, description="账目方向：expense=支出，income=收入"
+    )
     amount_cents: int | None = Field(None, description="金额，单位「分」；未识别时为 null")
     merchant: str | None = Field(None, description="商户名；未识别时为 null")
     occurred_at: datetime | None = Field(None, description="消费时间，UTC；未识别时为 null")
-    category: Category | None = Field(None, description="分类结果；未识别时为 null")
+    category: Category | IncomeCategory | None = Field(
+        None, description="分类结果；未识别时为 null。支出用消费类别，收入用收入类别"
+    )
     confidence: float = Field(0.0, ge=0.0, le=1.0, description="本次抽取的置信度，0~1")
     missing_fields: list[str] = Field(
         default_factory=list,
@@ -135,8 +140,25 @@ class CreateTransactionRequest(BaseModel):
     )
     merchant: str = Field(..., min_length=1, max_length=30, description="商户名")
     occurred_at: datetime = Field(..., description="消费时间，ISO 8601 带时区")
-    category: Category = Field(..., description="消费类别")
+    direction: Direction | None = Field(
+        None,
+        description="账目方向：expense=支出，income=收入；不传时由草稿继承，无草稿按支出",
+    )
+    category: Category | IncomeCategory = Field(
+        ..., description="类别：支出必须是消费类别，收入必须是收入类别"
+    )
     note: str | None = Field(None, max_length=200, description="备注")
+
+    @model_validator(mode="after")
+    def _check_category_matches_direction(self) -> Self:
+        """显式传了方向时校验类别配套；不传时由保存流程按草稿方向再校验一次。"""
+        if self.direction is None:
+            return self
+        if self.direction is Direction.INCOME and not isinstance(self.category, IncomeCategory):
+            raise ValueError("收入账目的 category 必须是收入类别（工资/奖金/理财/红包/退款/其他收入）")
+        if self.direction is Direction.EXPENSE and not isinstance(self.category, Category):
+            raise ValueError("支出账目的 category 必须是消费类别")
+        return self
 
     @field_validator("merchant")
     @classmethod
@@ -183,10 +205,13 @@ class Transaction(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int = Field(..., description="账目 id")
+    direction: Direction = Field(..., description="账目方向：expense=支出，income=收入")
     amount_cents: int = Field(..., description="金额，单位「分」")
     merchant: str = Field(..., description="商户名")
     occurred_at: datetime = Field(..., description="消费时间，UTC")
-    category: Category = Field(..., description="消费类别")
+    category: Category | IncomeCategory = Field(
+        ..., description="类别：支出用消费类别，收入用收入类别"
+    )
     source: Source = Field(..., description="记账来源")
     note: str | None = Field(None, description="备注，可为空")
     created_at: datetime = Field(..., description="入库时间，UTC")
@@ -196,10 +221,13 @@ class TransactionQuery(DateRangeQuery):
     """GET /transactions 的查询参数。
 
     FastAPI 从 query string 解析这些字段；DateRangeQuery 负责 from/to 的时区与顺序校验，
-    本类补充 category、limit、offset，最终由 store.list_transactions() 拼 SQL。
+    本类补充 category、direction、limit、offset，最终由 store.list_transactions() 拼 SQL。
     """
 
-    category: Category | None = Field(None, description="按类别筛选")
+    category: Category | IncomeCategory | None = Field(None, description="按类别筛选")
+    direction: Direction | None = Field(
+        None, description="按方向筛选；不传表示不限，传 expense 只看支出"
+    )
     limit: int = Field(20, ge=1, le=100, description="每页条数")
     offset: int = Field(0, ge=0, description="偏移量")
 
@@ -275,8 +303,8 @@ class CategoryStat(BaseModel):
     ratio 由 api/stats.py 用该类金额除以总金额计算。
     """
 
-    category: Category
-    total_cents: int = Field(..., description="该类总支出，单位「分」")
+    category: str = Field(..., description="类别名：支出统计是消费类别，收入统计是收入类别")
+    total_cents: int = Field(..., description="该类合计金额，单位「分」")
     count: int = Field(..., description="该类笔数")
     ratio: float = Field(..., ge=0.0, le=1.0, description="占总支出比例，0~1")
 
@@ -285,12 +313,13 @@ class CategoryStatsResponse(BaseModel):
     """分类统计接口的完整响应。
 
     date_from / date_to 是经过 UTC 转换后的查询边界；
-    total_cents 是范围内总支出；items 已按 total_cents 降序排列。
+    direction 说明这次统计的是支出还是收入；items 已按 total_cents 降序排列。
     """
 
     date_from: datetime | None = Field(None, description="统计起始（含），null 表示不限")
     date_to: datetime | None = Field(None, description="统计结束（含），null 表示不限")
-    total_cents: int = Field(..., description="总支出，单位「分」")
+    direction: Direction = Field(..., description="统计方向：expense=支出，income=收入")
+    total_cents: int = Field(..., description="范围内合计，单位「分」")
     items: list[CategoryStat] = Field(..., description="按金额从高到低排序")
 
 
@@ -357,11 +386,11 @@ class BudgetOverview(BaseModel):
 class CategoryOption(BaseModel):
     """GET /categories 返回的一项。
 
-    value 是 Category 枚举值，label 是展示文案；
-    当前两者都取中文类别名，前端下拉框直接使用。
+    value 是类别枚举值，label 是展示文案；
+    支出取消费类别，收入取收入类别，前端下拉框直接使用。
     """
 
-    value: Category = Field(..., description="类别取值")
+    value: str = Field(..., description="类别取值")
     label: str = Field(..., description="展示文案")
 
 

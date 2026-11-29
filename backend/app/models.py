@@ -16,6 +16,37 @@ class Category(str, Enum):
     OTHER = "其他"
 
 
+class Direction(str, Enum):
+    """账目方向：expense=支出（默认），income=收入。"""
+
+    EXPENSE = "expense"
+    INCOME = "income"
+
+
+class IncomeCategory(str, Enum):
+    """收入类别枚举，与支出类别分开，避免预算和支出统计混进收入。"""
+
+    SALARY = "工资"
+    BONUS = "奖金"
+    INVESTMENT = "理财"
+    RED_PACKET = "红包"
+    REFUND = "退款"
+    OTHER = "其他收入"
+
+
+def parse_category(name: str, direction: Direction) -> Category | IncomeCategory:
+    """按方向把库里的类别字符串还原成枚举。
+
+    参数:
+        name: 库里的类别中文值。
+        direction: 该行是支出还是收入。
+
+    异常:
+        ValueError: 类别不在对应方向的枚举里。
+    """
+    return IncomeCategory(name) if direction is Direction.INCOME else Category(name)
+
+
 class Source(str, Enum):
     """记账来源：text=一句话草稿，receipt=小票草稿，manual=手工录入。"""
 
@@ -32,10 +63,11 @@ class TransactionRow:
     amount_cents: int
     merchant: str
     occurred_at: datetime
-    category: Category
+    category: Category | IncomeCategory
     source: Source
     note: str | None
     created_at: datetime
+    direction: Direction = Direction.EXPENSE
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,9 +75,10 @@ class CategoryTotal:
     """store.category_totals() 的聚合结果行。
 
     api/stats.py 用它组装 CategoryStat，并计算 ratio。
+    category 保留库里的中文值：支出统计是消费类别，收入统计是收入类别。
     """
 
-    category: Category
+    category: str
     total_cents: int
     count: int
 

@@ -1,10 +1,12 @@
 """元数据与运维接口：类别下拉、健康检查、模型接入状态。"""
 
-from fastapi import APIRouter
+from typing import Annotated
+
+from fastapi import APIRouter, Query
 
 from app.ai import client
 from app.core.config import API_VERSION
-from app.models import Category
+from app.models import Category, Direction, IncomeCategory
 from app.schemas import AiStatusResponse, CategoryOption, HealthResponse
 
 router = APIRouter()
@@ -38,9 +40,17 @@ def ai_status() -> AiStatusResponse:
 @router.get(
     "/categories",
     tags=["元数据"],
-    summary="列出所有消费类别",
+    summary="列出类别（支出或收入）",
     response_model=list[CategoryOption],
 )
-def list_categories() -> list[CategoryOption]:
-    """返回 Category 枚举的全部取值，供前端下拉框使用。"""
-    return [CategoryOption(value=category, label=category.value) for category in Category]
+def list_categories(
+    direction: Annotated[
+        Direction, Query(description="expense=消费类别（默认），income=收入类别")
+    ] = Direction.EXPENSE,
+) -> list[CategoryOption]:
+    """返回指定方向的类别枚举，供前端下拉框使用。
+
+    direction 默认 expense，保持旧前端不传参时的行为不变。
+    """
+    source = IncomeCategory if direction is Direction.INCOME else Category
+    return [CategoryOption(value=item.value, label=item.value) for item in source]

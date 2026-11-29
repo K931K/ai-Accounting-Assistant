@@ -8,7 +8,17 @@ from uuid import uuid4
 
 from app.core.database import Connection
 
-from app.models import BudgetRow, Category, CategoryTotal, ChatSession, Source, TransactionRow
+from app.models import (
+    BudgetRow,
+    Category,
+    CategoryTotal,
+    ChatSession,
+    Direction,
+    IncomeCategory,
+    Source,
+    TransactionRow,
+    parse_category,
+)
 from app.utils import _from_db_datetime, _to_amount, _to_cents, _to_db_datetime
 
 if TYPE_CHECKING:
@@ -23,17 +33,30 @@ class DraftNotFound(LookupError):
     """
 
 
+class CategoryDirectionMismatch(ValueError):
+    """类别与账目方向不配套，例如收入账目用了消费类别。
+
+    路由据此返回 422：这条只能在拿到草稿方向之后才判断，
+    所以放在保存流程里而不是请求模型里。
+    """
+
+
 def _row_to_transaction(row: dict) -> TransactionRow:
-    """把 transactions 的一行转成接口响应模型。"""
+    """把 transactions 的一行转成接口响应模型。
+
+    类别按 direction 还原成对应枚举：支出用消费类别，收入用收入类别。
+    """
+    direction = Direction(row.get("direction") or Direction.EXPENSE.value)
     return TransactionRow(
         id=row["id"],
         amount_cents=_to_cents(row["amount"]) or 0,
         merchant=row["merchant"],
         occurred_at=_from_db_datetime(row["occurred_at"]),
-        category=Category(row["category"]),
+        category=parse_category(row["category"], direction),
         source=Source(row["source"]),
         note=row["note"],
         created_at=_from_db_datetime(row["created_at"]),
+        direction=direction,
     )
 
 
@@ -56,8 +79,8 @@ def save_draft(conn: Connection, draft: "TransactionDraft") -> "TransactionDraft
         cur.execute(
             "INSERT INTO transaction_drafts "
             "(draft_id, source, amount, merchant, occurred_at, category, "
-            " confidence, missing_fields, raw_text, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " confidence, missing_fields, raw_text, direction, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 draft.draft_id,
                 draft.source.value,
@@ -68,6 +91,7 @@ def save_draft(conn: Connection, draft: "TransactionDraft") -> "TransactionDraft
                 draft.confidence,
                 json.dumps(draft.missing_fields, ensure_ascii=False),
                 draft.raw_text,
+                draft.direction.value,
                 _to_db_datetime(datetime.now(UTC)),
             ),
         )
@@ -81,10 +105,11 @@ def create_transaction(
     amount_cents: int,
     merchant: str,
     occurred_at: datetime,
-    category: Category,
+    category: Category | IncomeCategory,
     source: Source | None = None,
     note: str | None = None,
     draft_id: str | None = None,
+    direction: Direction | None = None,
 ) -> TransactionRow:
     """保存一笔账，并处理 draft_id 对应的草稿。
 
@@ -93,7 +118,8 @@ def create_transaction(
         amount_cents / merchant / occurred_at / category: 已由 CreateTransactionRequest 校验。
         source: 请求显式指定的来源；为 None 时尝试从草稿读取，最后回退 manual。
         note: 备注，可为 None。
-        draft_id: 草稿 id；对应行存在时读取 source 并删除。
+        draft_id: 草稿 id；对应行存在时读取 source 与 direction 并删除。
+        direction: 账目方向；为 None 时从草稿继承，最后回退支出。
 
     返回:
         Transaction：入库后的账目，包含自增 id 和 created_at。
@@ -106,23 +132,33 @@ def create_transaction(
             # 带了 draft_id 就必须消费到草稿：查不到说明已被另一请求用掉，
             # 直接失败，避免同一份草稿落两笔账。
             cur.execute(
-                "SELECT source FROM transaction_drafts WHERE draft_id = ?",
+                "SELECT source, direction FROM transaction_drafts WHERE draft_id = ?",
                 (draft_id,),
             )
             draft = cur.fetchone()
             if draft is None:
                 raise DraftNotFound(draft_id)
-            # 请求显式传了 source 就优先用它，否则继承草稿的 source。
+            # 请求显式传了 source / direction 就优先用，否则继承草稿。
             source = source or Source(draft["source"])
+            direction = direction or Direction(draft["direction"])
             cur.execute("DELETE FROM transaction_drafts WHERE draft_id = ?", (draft_id,))
             if cur.rowcount != 1:
                 # 并发下被另一个请求抢先删除，这里也必须整体失败。
                 raise DraftNotFound(draft_id)
 
+        effective_direction = direction or Direction.EXPENSE
+        # 方向确定后再校验类别配套：收入只能用收入类别，支出只能用消费类别。
+        if effective_direction is Direction.INCOME and not isinstance(category, IncomeCategory):
+            raise CategoryDirectionMismatch(
+                "收入账目的 category 必须是收入类别（工资/奖金/理财/红包/退款/其他收入）"
+            )
+        if effective_direction is Direction.EXPENSE and isinstance(category, IncomeCategory):
+            raise CategoryDirectionMismatch("支出账目的 category 必须是消费类别")
+
         cur.execute(
             "INSERT INTO transactions "
-            "(amount, merchant, category, occurred_at, created_at, source, note, status) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "(amount, merchant, category, occurred_at, created_at, source, note, status, direction) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 _to_amount(amount_cents),
                 merchant,
@@ -133,11 +169,12 @@ def create_transaction(
                 (source or Source.MANUAL).value,
                 note,
                 "confirmed",
+                effective_direction.value,
             ),
         )
         transaction_id = cur.lastrowid
         cur.execute(
-            "SELECT id, amount, merchant, category, occurred_at, created_at, source, note "
+            "SELECT id, amount, merchant, category, occurred_at, created_at, source, note, direction "
             "FROM transactions WHERE id = ?",
             (transaction_id,),
         )
@@ -175,7 +212,8 @@ def _like_pattern(keyword: str) -> str:
 
 def _transaction_where(
     *,
-    category: Category | None = None,
+    category: Category | IncomeCategory | None = None,
+    direction: Direction | None = None,
     merchant_like: str | None = None,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
@@ -184,6 +222,7 @@ def _transaction_where(
 
     参数:
         category: 可选类别。
+        direction: 可选方向；不传表示收支都要。
         merchant_like: 商户关键词，按包含匹配；空值表示不限。
         date_from / date_to: 可选时间边界，已转 UTC；闭区间。
 
@@ -201,6 +240,9 @@ def _transaction_where(
     if category is not None:
         conditions.append("category = ?")
         params.append(category.value)
+    if direction is not None:
+        conditions.append("direction = ?")
+        params.append(direction.value)
     if merchant_like:
         conditions.append(f"merchant LIKE ?{_LIKE_ESCAPE}")
         params.append(_like_pattern(merchant_like))
@@ -213,16 +255,18 @@ def list_transactions(
     *,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
-    category: Category | None = None,
+    category: Category | IncomeCategory | None = None,
+    direction: Direction | None = None,
     merchant_like: str | None = None,
     limit: int = 20,
     offset: int = 0,
 ) -> tuple[list[TransactionRow], int]:
-    """按时间、类别和商户筛选 transactions，返回当前页与总数。
+    """按时间、类别、方向和商户筛选 transactions，返回当前页与总数。
 
     参数:
         date_from / date_to: 可选的时间边界，已转 UTC；闭区间。
         category: 可选类别。
+        direction: 可选方向；不传表示收支都要。
         merchant_like: 可选商户关键词，按包含匹配；空值表示不限。
         limit / offset: 分页参数，由 TransactionQuery 限制 limit 1~100、offset >= 0。
 
@@ -236,6 +280,7 @@ def list_transactions(
     # COUNT 和 SELECT 复用同一组 WHERE 条件与参数。
     where, params = _transaction_where(
         category=category,
+        direction=direction,
         merchant_like=merchant_like,
         date_from=date_from,
         date_to=date_to,
@@ -245,7 +290,7 @@ def list_transactions(
         cur.execute(f"SELECT COUNT(*) AS total FROM transactions{where}", params)
         total = int(cur.fetchone()["total"])
         cur.execute(
-            "SELECT id, amount, merchant, category, occurred_at, created_at, source, note "
+            "SELECT id, amount, merchant, category, occurred_at, created_at, source, note, direction "
             f"FROM transactions{where} "
             "ORDER BY occurred_at DESC, id DESC LIMIT ? OFFSET ?",
             (*params, limit, offset),
@@ -259,23 +304,26 @@ def category_totals(
     *,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
+    direction: Direction = Direction.EXPENSE,
     merchant_like: str | None = None,
 ) -> tuple[list[CategoryTotal], int]:
-    """按 category 聚合 transactions，返回各类汇总和总支出。
+    """按 category 聚合 transactions，返回各类汇总与合计。
 
     参数:
         date_from / date_to: 可选的时间边界，已转 UTC。
+        direction: 统计方向，默认支出；传入收入时按收入类别聚合。
         merchant_like: 可选商户关键词，按包含匹配；空值表示不限。
 
     返回:
-        (CategoryTotal 列表, 总支出分)。列表按 total_cents 降序；
+        (CategoryTotal 列表, 合计分)。列表按 total_cents 降序；
         没有数据时返回 ([], 0)。
 
     SQL:
         SELECT category, SUM(amount), COUNT(*)
-        ... WHERE ... GROUP BY category
+        ... WHERE direction = ? ... GROUP BY category
     """
     where, params = _transaction_where(
+        direction=direction,
         merchant_like=merchant_like,
         date_from=date_from,
         date_to=date_to,
@@ -292,7 +340,7 @@ def category_totals(
     # 数据库返回浮点金额和计数，这里统一转成「分」并按金额降序。
     items = [
         CategoryTotal(
-            category=Category(row["category"]),
+            category=row["category"],
             total_cents=_to_cents(row["total_amount"]) or 0,
             count=int(row["count"]),
         )
@@ -305,7 +353,8 @@ def category_totals(
 def totals(
     conn: Connection,
     *,
-    category: Category | None = None,
+    category: Category | IncomeCategory | None = None,
+    direction: Direction | None = None,
     merchant_like: str | None = None,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
@@ -314,6 +363,7 @@ def totals(
 
     参数:
         category: 可选类别。
+        direction: 可选方向；不传表示收支都算。
         merchant_like: 可选商户关键词，按包含匹配；空值表示不限。
         date_from / date_to: 可选时间边界，已转 UTC；闭区间。
 
@@ -326,6 +376,7 @@ def totals(
     """
     where, params = _transaction_where(
         category=category,
+        direction=direction,
         merchant_like=merchant_like,
         date_from=date_from,
         date_to=date_to,

@@ -1,11 +1,14 @@
 """数据库连接与建表：SQLite 连接、请求级依赖、启动建表。"""
 
+import logging
 import sqlite3
 from contextlib import closing
 from collections.abc import Iterator
 from pathlib import Path
 
 from app.core.config import DB_PATH, _SCHEMA_PATH
+
+logger = logging.getLogger(__name__)
 
 # 其他模块的 Connection 类型注解统一从这里再导出，不再直接依赖驱动模块。
 Connection = sqlite3.Connection
@@ -69,6 +72,16 @@ def _upgrade_schema(cur: sqlite3.Cursor) -> None:
     """给老库补齐新增的列与索引，只做加法。"""
     if not _column_exists(cur, "transactions", "note"):
         cur.execute("ALTER TABLE transactions ADD COLUMN note TEXT")
+    # 收入功能上线后补的方向列：老数据统一按支出处理，和加列前的语义一致。
+    if not _column_exists(cur, "transactions", "direction"):
+        cur.execute(
+            "ALTER TABLE transactions ADD COLUMN direction TEXT NOT NULL DEFAULT 'expense'"
+        )
+    if not _column_exists(cur, "transaction_drafts", "direction"):
+        cur.execute(
+            "ALTER TABLE transaction_drafts "
+            "ADD COLUMN direction TEXT NOT NULL DEFAULT 'expense'"
+        )
     if not _index_exists(cur, "ix_transactions_occurred"):
         cur.execute(
             "CREATE INDEX IF NOT EXISTS ix_transactions_occurred "
@@ -79,15 +92,27 @@ def _upgrade_schema(cur: sqlite3.Cursor) -> None:
             "CREATE INDEX IF NOT EXISTS ix_transactions_category_occurred "
             "ON transactions (category, occurred_at)"
         )
+    if not _index_exists(cur, "ix_transactions_direction_occurred"):
+        cur.execute(
+            "CREATE INDEX IF NOT EXISTS ix_transactions_direction_occurred "
+            "ON transactions (direction, occurred_at)"
+        )
 
 
 def init_db() -> None:
     """应用启动时确保表存在：直接执行 schema_sqlite.sql（幂等）。"""
+    script = Path(_SCHEMA_PATH).read_text(encoding="utf-8")
     conn = create_conn()
     try:
-        conn.executescript(Path(_SCHEMA_PATH).read_text(encoding="utf-8"))
+        try:
+            conn.executescript(script)
+        except sqlite3.OperationalError as exc:
+            # 老库缺新增列时，schema 里针对新列的索引会先失败；
+            # 补列之后重跑脚本即可把索引建出来，新库不会走这个分支。
+            logger.info("建表脚本首次执行未完成，补列后重试：%s", exc)
         with closing(conn.cursor()) as cur:
             _upgrade_schema(cur)
+        conn.executescript(script)
         conn.commit()
     finally:
         conn.close()

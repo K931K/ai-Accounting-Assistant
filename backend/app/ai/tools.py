@@ -12,10 +12,12 @@ from app.core.database import Connection
 
 from app.ai import tool_queries
 from app.ai.tool_queries import ToolError
-from app.models import Category
+from app.models import Category, Direction, IncomeCategory
 
-# 与 Category 枚举同步的类别取值；工具 schema 使用。
+# 与枚举同步的取值；工具 schema 使用。
 CATEGORY_VALUES: tuple[str, ...] = tuple(item.value for item in Category)
+INCOME_CATEGORY_VALUES: tuple[str, ...] = tuple(item.value for item in IncomeCategory)
+DIRECTION_VALUES: tuple[str, ...] = tuple(item.value for item in Direction)
 
 # query_transactions 支持的查询意图。
 INTENT_VALUES: tuple[str, ...] = ("total", "count", "top", "list")
@@ -27,8 +29,8 @@ TOOLS: list[dict] = [
         "function": {
             "name": "query_transactions",
             "description": (
-                "查询账本流水：按类别、商户关键词和日期范围做统计或列明细。"
-                "只统计支出；金额单位是分。intent 必填。"
+                "查询账本流水：按方向、类别、商户关键词和日期范围做统计或列明细。"
+                "默认只查支出；查收入时传 direction=income。金额单位是分。intent 必填。"
             ),
             "parameters": {
                 "type": "object",
@@ -40,10 +42,20 @@ TOOLS: list[dict] = [
                             "total=合计金额，count=笔数，top=哪类花得最多，list=逐笔明细"
                         ),
                     },
+                    "direction": {
+                        "type": "string",
+                        "enum": list(DIRECTION_VALUES),
+                        "description": (
+                            "收支方向：expense=支出（默认），income=收入；"
+                            "用户问工资、奖金、退款时传 income"
+                        ),
+                    },
                     "category": {
                         "type": "string",
-                        "enum": list(CATEGORY_VALUES),
-                        "description": "限定类别；不传表示全部类别",
+                        "enum": list(CATEGORY_VALUES + INCOME_CATEGORY_VALUES),
+                        "description": (
+                            "限定类别；不传表示全部类别。支出用消费类别，收入用收入类别"
+                        ),
                     },
                     "merchant": {
                         "type": "string",

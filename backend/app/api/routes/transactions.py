@@ -43,7 +43,7 @@ _DRAFT_EXAMPLE = {
 
 
 def _ignored_warnings(ignored: tuple[text_extract.IgnoredItem, ...]) -> list[str]:
-    """把模型判定为「不是消费」的片段转成给用户看的一句话。
+    """把模型判定为「不能记账」的片段转成给用户看的一句话。
 
     参数:
         ignored: text_extract.extract() 返回的忽略项，reason 为 income / transfer / question / other。
@@ -54,13 +54,13 @@ def _ignored_warnings(ignored: tuple[text_extract.IgnoredItem, ...]) -> list[str
     messages: list[str] = []
     for item in ignored:
         if item.reason == "income":
-            messages.append(f"「{item.text}」看起来是收入，目前只记支出，未保存")
+            messages.append(f"「{item.text}」看起来是收入，但没识别出金额，未保存")
         elif item.reason == "transfer":
             messages.append(f"「{item.text}」是还款或转账，不算消费，未保存")
         elif item.reason == "question":
             messages.append(f"「{item.text}」看起来是在提问，查账请用查账页")
         else:
-            messages.append(f"「{item.text}」没识别成一笔消费，未保存")
+            messages.append(f"「{item.text}」没识别成一笔账，未保存")
     return messages
 
 
@@ -146,6 +146,7 @@ def parse_text(payload: ParseTextRequest, conn: ConnDep) -> TransactionDraft:
         # draft_id 与 transaction_drafts.draft_id 对应，保存账目时回传这个值。
         draft_id=operations.new_draft_id(),
         source=Source.TEXT,
+        direction=primary.direction,
         amount_cents=primary.amount_cents,
         merchant=primary.merchant,
         occurred_at=primary.occurred_at,
@@ -217,12 +218,19 @@ def create_transaction(payload: CreateTransactionRequest, conn: ConnDep) -> Tran
             source=payload.source,
             note=payload.note,
             draft_id=payload.draft_id,
+            direction=payload.direction,
         )
     except operations.DraftNotFound as exc:
         raise ApiError(
             code="DRAFT_NOT_FOUND",
             message="草稿不存在或已被使用，请重新识别后再保存",
             status_code=status.HTTP_400_BAD_REQUEST,
+        ) from exc
+    except operations.CategoryDirectionMismatch as exc:
+        raise ApiError(
+            code="INVALID_REQUEST",
+            message=str(exc),
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         ) from exc
 
 
@@ -269,7 +277,7 @@ def list_transactions(
 
     参数:
         params: TransactionQuery；FastAPI 从 query string 解析
-                from/to/category/limit/offset。DateRangeQuery 已校验时区并转 UTC，
+                from/to/category/direction/limit/offset。DateRangeQuery 已校验时区并转 UTC，
                 且保证 from 不晚于 to。
         conn: 请求级连接，交给 operations.list_transactions()。
 
@@ -285,6 +293,7 @@ def list_transactions(
         date_from=params.date_from,
         date_to=params.date_to,
         category=params.category,
+        direction=params.direction,
         limit=params.limit,
         offset=params.offset,
     )

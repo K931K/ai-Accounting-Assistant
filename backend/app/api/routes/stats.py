@@ -1,4 +1,4 @@
-"""统计接口：按类别汇总支出。"""
+"""统计接口：按类别汇总支出或收入。"""
 
 from typing import Annotated
 
@@ -7,6 +7,7 @@ from fastapi import APIRouter, Query
 from app import operations
 from app.api.dependencies import ConnDep
 from app.core.errors import VALIDATION_ERROR_RESPONSES
+from app.models import Direction
 from app.schemas import CategoryStat, CategoryStatsResponse, DateRangeQuery
 
 stats_router = APIRouter(
@@ -22,9 +23,9 @@ stats_router = APIRouter(
 @stats_router.get(
     "/category",
     response_model=CategoryStatsResponse,
-    summary="按类别统计支出",
+    summary="按类别统计支出或收入",
     description=(
-        "按类别与时间范围统计支出。\n\n"
+        "按类别与时间范围统计账目，direction 决定统计支出还是收入，默认支出。\n\n"
         "金额字段为 total_cents，单位为分；items 按金额从高到低排序。"
     ),
     responses={
@@ -34,6 +35,7 @@ stats_router = APIRouter(
                     "example": {
                         "date_from": "2026-11-01T00:00:00Z",
                         "date_to": "2026-11-30T23:59:59Z",
+                        "direction": "expense",
                         "total_cents": 185000,
                         "items": [
                             {"category": "餐饮", "total_cents": 96000, "count": 23, "ratio": 0.519},
@@ -49,6 +51,9 @@ stats_router = APIRouter(
 def category_stats(
     params: Annotated[DateRangeQuery, Query()],
     conn: ConnDep,
+    direction: Annotated[
+        Direction, Query(description="统计方向：expense=支出（默认），income=收入")
+    ] = Direction.EXPENSE,
 ) -> CategoryStatsResponse:
     """按类别汇总指定时间范围内的支出。
 
@@ -71,11 +76,13 @@ def category_stats(
         conn,
         date_from=params.date_from,
         date_to=params.date_to,
+        direction=direction,
     )
 
     return CategoryStatsResponse(
         date_from=params.date_from,
         date_to=params.date_to,
+        direction=direction,
         total_cents=total_cents,
         items=[
             CategoryStat(
