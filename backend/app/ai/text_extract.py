@@ -4,9 +4,10 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from app.ai import client, prompts, rules
+from app.ai import client, prompts
 from app.ai.cleaning import amount_cents, category, merchant, occurred_at
-from app.models import Category
+from app.ai.prompts import CATEGORY_TEXT, INCOME_CATEGORY_TEXT
+from app.models import Category, Direction, IncomeCategory
 from app.utils import APP_TZ, MAX_AMOUNT_CENTS
 
 logger = logging.getLogger(__name__)
@@ -29,10 +30,11 @@ class ExpenseItem:
     amount_cents: int | None
     merchant: str | None
     occurred_at: datetime | None
-    category: Category | None
+    category: Category | IncomeCategory | None
     raw_text: str
     confidence: float
     warnings: tuple[str, ...] = ()
+    direction: Direction = Direction.EXPENSE
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +62,7 @@ def _confidence(
     amount: int | None,
     merchant_name: str | None,
     occurred: datetime | None,
-    category_value: Category | None,
+    category_value: Category | IncomeCategory | None,
     engine: str = "llm",
 ) -> float:
     """按字段完整度算置信度，不采用模型自评。
@@ -84,6 +86,16 @@ def _confidence(
     if engine == "rule":
         score = min(score, 0.6)
     return round(min(max(score, 0.05), 0.99), 2)
+
+
+def _income_category(raw: object) -> IncomeCategory | None:
+    """把模型给的收入类别文本转成 IncomeCategory；不认识返回 None。"""
+    if not isinstance(raw, str):
+        return None
+    try:
+        return IncomeCategory(raw.strip())
+    except ValueError:
+        return None
 
 
 def _parse_item(raw: dict, text: str) -> tuple[ExpenseItem, str | None]:
@@ -110,11 +122,24 @@ def _parse_item(raw: dict, text: str) -> tuple[ExpenseItem, str | None]:
         warnings.append("金额无法识别，已置空")
         problems.append("amount 不是有效数字")
 
+    raw_direction = raw.get("direction")
+    item_direction = (
+        Direction.INCOME
+        if str(raw_direction).strip().lower() == Direction.INCOME.value
+        else Direction.EXPENSE
+    )
+
     raw_category = raw.get("category")
-    parsed_category = category(raw_category)
+    if item_direction is Direction.INCOME:
+        # 收入类别与消费类别是两套枚举，按方向分别校验。
+        parsed_category = _income_category(raw_category)
+        allowed_text = INCOME_CATEGORY_TEXT
+    else:
+        parsed_category = category(raw_category)
+        allowed_text = CATEGORY_TEXT
     if parsed_category is None and isinstance(raw_category, str) and raw_category.strip():
         warnings.append(f"类别「{raw_category.strip()[:10]}」不在可选范围，已置空")
-        problems.append("category 不在 餐饮/交通/购物/娱乐/医疗/居住/其他 之内")
+        problems.append(f"category 不在 {allowed_text} 之内")
 
     parsed_at = occurred_at(raw.get("occurred_at"))
     if parsed_at is not None and parsed_at > datetime.now(UTC) + timedelta(days=1):
@@ -136,6 +161,7 @@ def _parse_item(raw: dict, text: str) -> tuple[ExpenseItem, str | None]:
         raw_text=raw_text,
         confidence=_confidence(cents, parsed_merchant, parsed_at, parsed_category),
         warnings=tuple(warnings),
+        direction=item_direction,
     )
     return item, (problems[0] if problems else None)
 
@@ -210,36 +236,22 @@ def extract(text: str) -> TextExtraction:
     返回:
         TextExtraction：items 为空表示没有可记账的消费；engine 为 llm 或 rule。
     """
-    if client.configured():
-        try:
-            items, ignored, problems = _parse_payload(_ask(text, ""), text)
-            if problems:
-                try:
-                    retry_payload = _ask(text, "；".join(problems))
-                    retry_items, retry_ignored, _ = _parse_payload(retry_payload, text)
-                    # 两次都保留，取字段更全的那次，避免修复反而变差。
-                    if _quality(retry_items) >= _quality(items):
-                        items, ignored = retry_items, retry_ignored
-                except client.AiUnavailable as exc:
-                    logger.warning("修复重试失败，沿用第一次结果：%s", exc)
+    try:
+        items, ignored, problems = _parse_payload(_ask(text, ""), text)
+        if problems:
+            try:
+                retry_payload = _ask(text, "；".join(problems))
+                retry_items, retry_ignored, _ = _parse_payload(retry_payload, text)
+                # 两次都保留，取字段更全的那次，避免修复反而变差。
+                if _quality(retry_items) >= _quality(items):
+                    items, ignored = retry_items, retry_ignored
+            except client.AiUnavailable as exc:
+                logger.warning("修复重试失败，沿用第一次结果：%s", exc)
 
-            if items or ignored:
-                return TextExtraction(tuple(items), tuple(ignored), "llm")
-            return TextExtraction((), (), "llm", ("没识别出消费金额，可以补充金额再试",))
-        except client.AiUnavailable as exc:
-            # 模型不可用不影响记账，退回规则解析并在日志里留痕。
-            logger.warning("文本抽取退回规则解析：%s", exc)
-
-    parsed = rules.parse_text(text)
-    item = ExpenseItem(
-        amount_cents=parsed["amount_cents"],
-        merchant=None,
-        occurred_at=None,
-        category=parsed["category"],
-        raw_text=text,
-        confidence=_confidence(
-            parsed["amount_cents"], None, None, parsed["category"], engine="rule"
-        ),
-        warnings=("大模型不可用，已用关键词规则解析",),
-    )
-    return TextExtraction((item,), (), "rule")
+        if items or ignored:
+            return TextExtraction(tuple(items), tuple(ignored), "llm")
+        return TextExtraction((), (), "llm", ("没识别出消费金额，可以补充金额再试",))
+    except client.AiUnavailable as exc:
+        # 没有本地兜底：模型调用失败向上抛，由路由转成 503。
+        logger.warning("文本抽取失败：%s", exc)
+        raise

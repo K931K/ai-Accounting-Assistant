@@ -14,12 +14,14 @@ CREATE TABLE IF NOT EXISTS transactions (
   raw_input TEXT, -- 原始输入（用户原文）比如我今天在沙县吃了十块钱饺子
   confidence REAL DEFAULT 1.00, -- 抽取置信度 0.00-1.00
   status TEXT DEFAULT 'confirmed', -- 状态-pending待确认，confirmed确认这里默认设置为确认
+  direction TEXT NOT NULL DEFAULT 'expense', -- 账目方向：expense=支出，income=收入；老数据默认支出
   note TEXT
 );
 
 -- SQLite 的索引必须写在建表语句外面
 CREATE INDEX IF NOT EXISTS ix_transactions_occurred ON transactions (occurred_at);
 CREATE INDEX IF NOT EXISTS ix_transactions_category_occurred ON transactions (category, occurred_at);
+CREATE INDEX IF NOT EXISTS ix_transactions_direction_occurred ON transactions (direction, occurred_at);
 
 
 -- 消费类别：name 与 API 的 7 个中文枚举一致，keywords 供规则兜底使用。
@@ -55,6 +57,7 @@ CREATE TABLE IF NOT EXISTS transaction_drafts (
   confidence REAL NOT NULL DEFAULT 0.00,
   missing_fields TEXT NOT NULL DEFAULT '[]', -- SQLite 没有 json 类型，统一存 JSON 格式的字符串
   raw_text TEXT,
+  direction TEXT NOT NULL DEFAULT 'expense', -- 草稿方向：expense=支出，income=收入
   created_at TEXT NOT NULL
 );
 

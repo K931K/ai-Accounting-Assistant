@@ -1,10 +1,12 @@
 """元数据与运维接口：类别下拉、健康检查、模型接入状态。"""
 
-from fastapi import APIRouter
+from typing import Annotated
+
+from fastapi import APIRouter, Query
 
 from app.ai import client
 from app.core.config import API_VERSION
-from app.models import Category
+from app.models import Category, Direction, IncomeCategory
 from app.schemas import AiStatusResponse, CategoryOption, HealthResponse
 
 router = APIRouter()
@@ -23,7 +25,7 @@ def health() -> HealthResponse:
     response_model=AiStatusResponse,
 )
 def ai_status() -> AiStatusResponse:
-    """返回当前模型配置，供前端显示「AI 已接入 / 规则模式」。"""
+    """返回当前模型配置，供前端显示「AI 已接入 / 未接入」。"""
     return AiStatusResponse(
         configured=client.configured(),
         provider="openai",
@@ -31,16 +33,24 @@ def ai_status() -> AiStatusResponse:
         vision_model=client.vision_model_name(),
         vision_configured=client.vision_configured(),
         missing_config=client.missing_config(),
-        fallback="规则解析（关键词 + 正则）",
+        fallback="不兜底：未接入模型时接口直接返回错误并提示配置",
     )
 
 
 @router.get(
     "/categories",
     tags=["元数据"],
-    summary="列出所有消费类别",
+    summary="列出类别（支出或收入）",
     response_model=list[CategoryOption],
 )
-def list_categories() -> list[CategoryOption]:
-    """返回 Category 枚举的全部取值，供前端下拉框使用。"""
-    return [CategoryOption(value=category, label=category.value) for category in Category]
+def list_categories(
+    direction: Annotated[
+        Direction, Query(description="expense=消费类别（默认），income=收入类别")
+    ] = Direction.EXPENSE,
+) -> list[CategoryOption]:
+    """返回指定方向的类别枚举，供前端下拉框使用。
+
+    direction 默认 expense，保持旧前端不传参时的行为不变。
+    """
+    source = IncomeCategory if direction is Direction.INCOME else Category
+    return [CategoryOption(value=item.value, label=item.value) for item in source]

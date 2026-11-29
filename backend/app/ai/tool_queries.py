@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from app.core.database import Connection
 
 from app import operations
-from app.models import Category
+from app.models import Category, Direction, IncomeCategory
 from app.utils import APP_TZ
 
 
@@ -33,6 +33,8 @@ _MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
 # 参数校验用的取值，与工具 schema 的 enum 保持一致；本模块处在依赖链下层，不反向 import tools。
 _CATEGORY_VALUES: tuple[str, ...] = tuple(item.value for item in Category)
+_INCOME_CATEGORY_VALUES: tuple[str, ...] = tuple(item.value for item in IncomeCategory)
+_DIRECTION_VALUES: tuple[str, ...] = tuple(item.value for item in Direction)
 _INTENT_VALUES: tuple[str, ...] = ("total", "count", "top", "list")
 
 
@@ -53,13 +55,24 @@ def _parse_day(value: object, field: str) -> date | None:
         raise ToolError(f"{field} 不是有效日期：{value}") from exc
 
 
-def _parse_category(value: object) -> Category | None:
-    """校验类别必须落在 7 个中文枚举内；空值返回 None。"""
+def _parse_direction(value: object) -> Direction:
+    """校验查询方向；空值默认支出，与接口默认口径一致。"""
+    if value is None:
+        return Direction.EXPENSE
+    if not isinstance(value, str) or value.strip() not in _DIRECTION_VALUES:
+        raise ToolError(f"direction 只能是：{'、'.join(_DIRECTION_VALUES)}")
+    return Direction(value.strip())
+
+
+def _parse_category(value: object, direction: Direction = Direction.EXPENSE) -> Category | IncomeCategory | None:
+    """校验类别落在对应方向的枚举内；空值返回 None。"""
     if value is None:
         return None
-    if not isinstance(value, str) or value.strip() not in _CATEGORY_VALUES:
-        raise ToolError(f"category 只能是：{'、'.join(_CATEGORY_VALUES)}")
-    return Category(value.strip())
+    allowed = _INCOME_CATEGORY_VALUES if direction is Direction.INCOME else _CATEGORY_VALUES
+    if not isinstance(value, str) or value.strip() not in allowed:
+        raise ToolError(f"category 只能是：{'、'.join(allowed)}")
+    text = value.strip()
+    return IncomeCategory(text) if direction is Direction.INCOME else Category(text)
 
 
 def _parse_merchant(value: object) -> str | None:
@@ -138,7 +151,8 @@ def _query_transactions(arguments: dict, conn: Connection) -> dict:
     intent = arguments.get("intent")
     if intent not in _INTENT_VALUES:
         raise ToolError(f"intent 必须是：{'、'.join(_INTENT_VALUES)}")
-    category = _parse_category(arguments.get("category"))
+    direction = _parse_direction(arguments.get("direction"))
+    category = _parse_category(arguments.get("category"), direction)
     merchant = _parse_merchant(arguments.get("merchant"))
     day_from = _parse_day(arguments.get("date_from"), "date_from")
     day_to = _parse_day(arguments.get("date_to"), "date_to")
@@ -150,6 +164,7 @@ def _query_transactions(arguments: dict, conn: Connection) -> dict:
     prefix = _scope_prefix(_range_text(day_from, day_to), _scope_label(category, merchant))
     filters = {
         "intent": intent,
+        "direction": direction.value,
         "category": category.value if category else None,
         "merchant": merchant,
         "date_from": day_from.isoformat() if day_from else None,
@@ -160,6 +175,7 @@ def _query_transactions(arguments: dict, conn: Connection) -> dict:
         total_cents, count = operations.totals(
             conn,
             category=category,
+            direction=direction,
             merchant_like=merchant,
             date_from=date_from,
             date_to=date_to,
@@ -174,15 +190,16 @@ def _query_transactions(arguments: dict, conn: Connection) -> dict:
     if intent == "top":
         ranking, _ = operations.category_totals(
             conn,
+            direction=direction,
             merchant_like=merchant,
             date_from=date_from,
             date_to=date_to,
         )
         if category is not None:
-            ranking = [item for item in ranking if item.category == category]
+            ranking = [item for item in ranking if item.category == category.value]
         items = [
             {
-                "category": item.category.value,
+                "category": item.category,
                 "total_cents": item.total_cents,
                 "count": item.count,
             }
@@ -198,6 +215,7 @@ def _query_transactions(arguments: dict, conn: Connection) -> dict:
                 "summary": f"{prefix}没有符合条件的账目",
             }
         best = items[0]
+        label = "收入最多" if direction is Direction.INCOME else "支出最多"
         return {
             **filters,
             "ranking": items,
@@ -205,7 +223,7 @@ def _query_transactions(arguments: dict, conn: Connection) -> dict:
             "total_cents": sum(item["total_cents"] for item in items),
             "count": sum(item["count"] for item in items),
             "summary": (
-                f"{prefix}支出最多的是「{best['category']}」，"
+                f"{prefix}{label}的是「{best['category']}」，"
                 f"{_yuan(best['total_cents'])} 元（{best['count']} 笔）"
             ),
         }
@@ -213,6 +231,7 @@ def _query_transactions(arguments: dict, conn: Connection) -> dict:
     total_cents, count = operations.totals(
         conn,
         category=category,
+        direction=direction,
         merchant_like=merchant,
         date_from=date_from,
         date_to=date_to,
@@ -222,6 +241,7 @@ def _query_transactions(arguments: dict, conn: Connection) -> dict:
         date_from=date_from,
         date_to=date_to,
         category=category,
+        direction=direction,
         merchant_like=merchant,
         limit=_LIST_LIMIT,
         offset=0,
@@ -229,6 +249,7 @@ def _query_transactions(arguments: dict, conn: Connection) -> dict:
     items = [
         {
             "id": row.id,
+            "direction": row.direction.value,
             "amount_cents": row.amount_cents,
             "merchant": row.merchant,
             "category": row.category.value,

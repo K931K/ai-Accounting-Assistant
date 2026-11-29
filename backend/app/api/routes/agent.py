@@ -6,7 +6,7 @@ from fastapi import APIRouter, Path as PathParam, status
 
 from app import operations
 from app.ai import chat as ai_chat
-from app.api.dependencies import ConnDep
+from app.api.dependencies import ConnDep, call_ai
 from app.core.errors import VALIDATION_ERROR_RESPONSES, ApiError, ErrorResponse
 from app.schemas import (
     ChatAction,
@@ -35,7 +35,7 @@ def chat(payload: ChatRequest, conn: ConnDep) -> ChatResponse:
         ChatResponse：回复文本、生成方式、本轮工具调用记录与会话标识；
         下一轮把 session_id 带回来即可。
     """
-    reply = ai_chat.chat(conn, payload.message, payload.session_id)
+    reply = call_ai("回答这个问题", ai_chat.chat, conn, payload.message, payload.session_id)
     return ChatResponse(
         session_id=reply.session_id,
         conversation_id=reply.conversation_id,

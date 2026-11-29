@@ -4,7 +4,7 @@ from fastapi import APIRouter, File, UploadFile, status
 
 from app import operations
 from app.ai import receipt_extract
-from app.api.dependencies import ConnDep
+from app.api.dependencies import ConnDep, call_vision
 from app.core.errors import VALIDATION_ERROR_RESPONSES, ApiError, ErrorResponse
 from app.models import Source
 from app.schemas import TransactionDraft
@@ -100,7 +100,9 @@ def parse_receipt(
         raise ApiError(code="EMPTY_FILE", message="文件为空")
 
     # 视觉模型抽取；未配置视觉模型或调用失败时返回空结果，由前端提示用户手动补全。
-    recognition = receipt_extract.recognize(content, file.content_type or "image/png")
+    recognition = call_vision(
+        receipt_extract.recognize, content, file.content_type or "image/png"
+    )
 
     draft = TransactionDraft(
         # draft_id 由 operations.new_draft_id() 生成，后续保存账目时回传。

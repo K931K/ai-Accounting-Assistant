@@ -98,6 +98,7 @@ _MERCHANT_MAX = 30
 # 导出列顺序即接口契约，Excel 打开后按此顺序显示。
 _EXPORT_COLUMNS = (
     "id",
+    "direction",
     "amount_cents",
     "amount_yuan",
     "merchant",
@@ -409,13 +410,14 @@ def build_export_csv(items: list[TransactionRow]) -> bytes:
 
     返回:
         utf-8-sig 编码的 CSV 字节，表头固定为
-        id, amount_cents, amount_yuan, merchant, category, occurred_at, source, note；
+        id, direction, amount_cents, amount_yuan, merchant, category, occurred_at, source, note；
         occurred_at 统一为 UTC 的 ISO 8601 字符串，note 为空时输出空串。
     """
     frame = pd.DataFrame(
         [
             {
                 "id": item.id,
+                "direction": item.direction.value,
                 "amount_cents": item.amount_cents,
                 "amount_yuan": str(
                     (Decimal(item.amount_cents) / 100).quantize(Decimal("0.01"))

@@ -92,7 +92,7 @@ def render_query_page() -> None:
         period = f"{(start_dt or end_dt):%Y-%m-%d}"
 
     engine = answer.get("engine")
-    engine_text = "大模型" if engine == "llm" else "规则兜底（未配置大模型时）"
+    engine_text = "大模型" if engine == "llm" else "未知"
     st.caption(f"时间范围：{period}　·　解析方式：{engine_text}")
 
     items = answer.get("items") or []

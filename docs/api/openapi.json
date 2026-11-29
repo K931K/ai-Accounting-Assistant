@@ -168,6 +168,9 @@
                   "$ref": "#/components/schemas/Category"
                 },
                 {
+                  "$ref": "#/components/schemas/IncomeCategory"
+                },
+                {
                   "type": "null"
                 }
               ],
@@ -175,6 +178,24 @@
               "title": "Category"
             },
             "description": "按类别筛选"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Direction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按方向筛选；不传表示不限，传 expense 只看支出",
+              "title": "Direction"
+            },
+            "description": "按方向筛选；不传表示不限，传 expense 只看支出"
           },
           {
             "name": "limit",
@@ -243,8 +264,12 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "description": "账目 id",
               "title": "Transaction Id"
-            }
+            },
+            "description": "账目 id"
           }
         ],
         "responses": {
@@ -445,8 +470,8 @@
         "tags": [
           "统计"
         ],
-        "summary": "按类别统计支出",
-        "description": "按类别与时间范围统计支出。\n\n金额字段为 total_cents，单位为分；items 按金额从高到低排序。",
+        "summary": "按类别统计支出或收入",
+        "description": "按类别与时间范围统计账目，direction 决定统计支出还是收入，默认支出。\n\n金额字段为 total_cents，单位为分；items 按金额从高到低排序。",
         "operationId": "category_stats_stats_category_get",
         "parameters": [
           {
@@ -486,6 +511,17 @@
               "title": "To"
             },
             "description": "结束时间（含）"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Direction",
+              "description": "统计方向：expense=支出（默认），income=收入",
+              "default": "expense"
+            },
+            "description": "统计方向：expense=支出（默认），income=收入"
           }
         ],
         "responses": {
@@ -499,6 +535,7 @@
                 "example": {
                   "date_from": "2026-11-01T00:00:00Z",
                   "date_to": "2026-11-30T23:59:59Z",
+                  "direction": "expense",
                   "total_cents": 185000,
                   "items": [
                     {
@@ -552,7 +589,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "pattern": "^[12]\\d{3}-(0[1-9]|1[0-2])$",
               "description": "月份，格式 YYYY-MM",
               "examples": [
                 "2026-11"
@@ -641,6 +678,8 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
               "description": "预算 id",
               "title": "Budget Id"
             },
@@ -822,6 +861,17 @@
               "title": "Months"
             },
             "description": "统计最近几个自然月，1~24"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Direction",
+              "description": "趋势方向：expense=支出（默认），income=收入",
+              "default": "expense"
+            },
+            "description": "趋势方向：expense=支出（默认），income=收入"
           }
         ],
         "responses": {
@@ -905,6 +955,9 @@
                   "$ref": "#/components/schemas/Category"
                 },
                 {
+                  "$ref": "#/components/schemas/IncomeCategory"
+                },
+                {
                   "type": "null"
                 }
               ],
@@ -912,6 +965,24 @@
               "title": "Category"
             },
             "description": "按类别筛选；不传表示全部类别"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Direction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按方向筛选；不传表示收支都导出",
+              "title": "Direction"
+            },
+            "description": "按方向筛选；不传表示收支都导出"
           }
         ],
         "responses": {
@@ -1155,7 +1226,7 @@
           "运维"
         ],
         "summary": "大模型接入状态",
-        "description": "返回当前模型配置，供前端显示「AI 已接入 / 规则模式」。",
+        "description": "返回当前模型配置，供前端显示「AI 已接入 / 未接入」。",
         "operationId": "ai_status_ai_status_get",
         "responses": {
           "200": {
@@ -1176,20 +1247,43 @@
         "tags": [
           "元数据"
         ],
-        "summary": "列出所有消费类别",
-        "description": "返回 Category 枚举的全部取值，供前端下拉框使用。",
+        "summary": "列出类别（支出或收入）",
+        "description": "返回指定方向的类别枚举，供前端下拉框使用。\n\ndirection 默认 expense，保持旧前端不传参时的行为不变。",
         "operationId": "list_categories_categories_get",
+        "parameters": [
+          {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Direction",
+              "description": "expense=消费类别（默认），income=收入类别",
+              "default": "expense"
+            },
+            "description": "expense=消费类别（默认），income=收入类别"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/CategoryOption"
                   },
-                  "type": "array",
                   "title": "Response List Categories Categories Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1393,7 +1487,7 @@
           "fallback": {
             "type": "string",
             "title": "Fallback",
-            "description": "不可用时的兜底方式"
+            "description": "模型不可用时的行为说明"
           }
         },
         "type": "object",
@@ -1611,7 +1705,8 @@
       "CategoryOption": {
         "properties": {
           "value": {
-            "$ref": "#/components/schemas/Category",
+            "type": "string",
+            "title": "Value",
             "description": "类别取值"
           },
           "label": {
@@ -1626,17 +1721,19 @@
           "label"
         ],
         "title": "CategoryOption",
-        "description": "GET /categories 返回的一项。\n\nvalue 是 Category 枚举值，label 是展示文案；\n当前两者都取中文类别名，前端下拉框直接使用。"
+        "description": "GET /categories 返回的一项。\n\nvalue 是类别枚举值，label 是展示文案；\n支出取消费类别，收入取收入类别，前端下拉框直接使用。"
       },
       "CategoryStat": {
         "properties": {
           "category": {
-            "$ref": "#/components/schemas/Category"
+            "type": "string",
+            "title": "Category",
+            "description": "类别名：支出统计是消费类别，收入统计是收入类别"
           },
           "total_cents": {
             "type": "integer",
             "title": "Total Cents",
-            "description": "该类总支出，单位「分」"
+            "description": "该类合计金额，单位「分」"
           },
           "count": {
             "type": "integer",
@@ -1689,10 +1786,14 @@
             "title": "Date To",
             "description": "统计结束（含），null 表示不限"
           },
+          "direction": {
+            "$ref": "#/components/schemas/Direction",
+            "description": "统计方向：expense=支出，income=收入"
+          },
           "total_cents": {
             "type": "integer",
             "title": "Total Cents",
-            "description": "总支出，单位「分」"
+            "description": "范围内合计，单位「分」"
           },
           "items": {
             "items": {
@@ -1705,11 +1806,12 @@
         },
         "type": "object",
         "required": [
+          "direction",
           "total_cents",
           "items"
         ],
         "title": "CategoryStatsResponse",
-        "description": "分类统计接口的完整响应。\n\ndate_from / date_to 是经过 UTC 转换后的查询边界；\ntotal_cents 是范围内总支出；items 已按 total_cents 降序排列。"
+        "description": "分类统计接口的完整响应。\n\ndate_from / date_to 是经过 UTC 转换后的查询边界；\ndirection 说明这次统计的是支出还是收入；items 已按 total_cents 降序排列。"
       },
       "ChatAction": {
         "properties": {
@@ -1823,7 +1925,7 @@
           "engine": {
             "type": "string",
             "title": "Engine",
-            "description": "llm=兼容接口按历史生成，local=本地兜底"
+            "description": "llm=兼容接口按历史生成；没有本地兜底"
           },
           "actions": {
             "items": {
@@ -1831,7 +1933,7 @@
             },
             "type": "array",
             "title": "Actions",
-            "description": "本轮实际执行的查账工具记录；本地兜底时为空"
+            "description": "本轮实际执行的查账工具记录"
           }
         },
         "type": "object",
@@ -1889,9 +1991,28 @@
             "title": "Occurred At",
             "description": "消费时间，ISO 8601 带时区"
           },
+          "direction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Direction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "账目方向：expense=支出，income=收入；不传时由草稿继承，无草稿按支出"
+          },
           "category": {
-            "$ref": "#/components/schemas/Category",
-            "description": "消费类别"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Category"
+              },
+              {
+                "$ref": "#/components/schemas/IncomeCategory"
+              }
+            ],
+            "title": "Category",
+            "description": "类别：支出必须是消费类别，收入必须是收入类别"
           },
           "note": {
             "anyOf": [
@@ -1916,6 +2037,15 @@
         ],
         "title": "CreateTransactionRequest",
         "description": "POST /transactions 的请求体。\n\n字段由 store.create_transaction() 使用：\n- draft_id 指向 transaction_drafts，可为空；\n- source 为空时由草稿推断，仍为空则记 manual；\n- 其余字段必填，写进 transactions。"
+      },
+      "Direction": {
+        "type": "string",
+        "enum": [
+          "expense",
+          "income"
+        ],
+        "title": "Direction",
+        "description": "账目方向：expense=支出（默认），income=收入。"
       },
       "ErrorResponse": {
         "properties": {
@@ -1943,6 +2073,19 @@
         ],
         "title": "ErrorResponse",
         "description": "所有非 2xx 响应的统一响应体。\n\n既用于异常处理器实际返回，也用于各路由 responses 中声明 400/413/415/422。"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
       },
       "HealthResponse": {
         "properties": {
@@ -2020,6 +2163,19 @@
         ],
         "title": "ImportResult",
         "description": "POST /analytics/import 的响应。\n\nimported + failed = total；errors 最多 20 条，\n失败行数超过 20 时只返回前 20 条原因，failed 仍为真实失败总数。"
+      },
+      "IncomeCategory": {
+        "type": "string",
+        "enum": [
+          "工资",
+          "奖金",
+          "理财",
+          "红包",
+          "退款",
+          "其他收入"
+        ],
+        "title": "IncomeCategory",
+        "description": "收入类别枚举，与支出类别分开，避免预算和支出统计混进收入。"
       },
       "ParseTextRequest": {
         "properties": {
@@ -2116,7 +2272,7 @@
           "engine": {
             "type": "string",
             "title": "Engine",
-            "description": "llm=大模型解析，rule=规则兜底"
+            "description": "llm=大模型解析；没有本地兜底，未接入模型时接口直接报错"
           }
         },
         "type": "object",
@@ -2185,7 +2341,7 @@
           "engine": {
             "type": "string",
             "title": "Engine",
-            "description": "llm=大模型解析，rule=规则兜底"
+            "description": "llm=大模型解析；没有本地兜底，未接入模型时接口直接报错"
           },
           "understood": {
             "type": "boolean",
@@ -2276,6 +2432,10 @@
             "title": "Id",
             "description": "账目 id"
           },
+          "direction": {
+            "$ref": "#/components/schemas/Direction",
+            "description": "账目方向：expense=支出，income=收入"
+          },
           "amount_cents": {
             "type": "integer",
             "title": "Amount Cents",
@@ -2293,8 +2453,16 @@
             "description": "消费时间，UTC"
           },
           "category": {
-            "$ref": "#/components/schemas/Category",
-            "description": "消费类别"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Category"
+              },
+              {
+                "$ref": "#/components/schemas/IncomeCategory"
+              }
+            ],
+            "title": "Category",
+            "description": "类别：支出用消费类别，收入用收入类别"
           },
           "source": {
             "$ref": "#/components/schemas/Source",
@@ -2322,6 +2490,7 @@
         "type": "object",
         "required": [
           "id",
+          "direction",
           "amount_cents",
           "merchant",
           "occurred_at",
@@ -2342,6 +2511,11 @@
           "source": {
             "$ref": "#/components/schemas/Source",
             "description": "来源：text=一句话，receipt=小票图片"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/Direction",
+            "description": "账目方向：expense=支出，income=收入",
+            "default": "expense"
           },
           "amount_cents": {
             "anyOf": [
@@ -2386,10 +2560,14 @@
                 "$ref": "#/components/schemas/Category"
               },
               {
+                "$ref": "#/components/schemas/IncomeCategory"
+              },
+              {
                 "type": "null"
               }
             ],
-            "description": "分类结果；未识别时为 null"
+            "title": "Category",
+            "description": "分类结果；未识别时为 null。支出用消费类别，收入用收入类别"
           },
           "confidence": {
             "type": "number",
@@ -2430,8 +2608,8 @@
           "engine": {
             "type": "string",
             "title": "Engine",
-            "description": "解析引擎：llm=大模型，rule=规则兜底，none=未识别（图片未配置视觉模型）",
-            "default": "rule"
+            "description": "解析引擎：恒为 llm；没有本地兜底，未接入大模型时接口直接返回错误",
+            "default": "llm"
           }
         },
         "type": "object",
@@ -2518,10 +2696,14 @@
             "title": "Months",
             "description": "查询的月份数，与请求参数一致"
           },
+          "direction": {
+            "$ref": "#/components/schemas/Direction",
+            "description": "趋势方向：expense=支出，income=收入"
+          },
           "total_cents": {
             "type": "integer",
             "title": "Total Cents",
-            "description": "items 各月支出合计，单位「分」"
+            "description": "items 各月合计，单位「分」"
           },
           "items": {
             "items": {
@@ -2535,11 +2717,52 @@
         "type": "object",
         "required": [
           "months",
+          "direction",
           "total_cents",
           "items"
         ],
         "title": "TrendResult",
         "description": "GET /analytics/trend 的响应。"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
       },
       "_TestRequest": {
         "properties": {

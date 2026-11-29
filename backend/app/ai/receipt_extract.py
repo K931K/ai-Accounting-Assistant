@@ -29,20 +29,6 @@ class ReceiptRecognition:
     warnings: tuple[str, ...] = ()
 
 
-def _empty() -> ReceiptRecognition:
-    """未识别时的空结果，字段全空、置信度为 0。"""
-    return ReceiptRecognition(
-        raw_text=None,
-        amount_cents=None,
-        merchant=None,
-        occurred_at=None,
-        category=None,
-        confidence=0.0,
-        engine="none",
-        warnings=("视觉模型暂不可用，请手动填写金额与商户",),
-    )
-
-
 def recognize(image: bytes, mime: str) -> ReceiptRecognition:
     """识别一张小票或支付截图。
 
@@ -51,11 +37,11 @@ def recognize(image: bytes, mime: str) -> ReceiptRecognition:
         mime: 图片的 MIME 类型，用于拼 data URL。
 
     返回:
-        ReceiptRecognition：未识别字段为 None；engine 为 llm 或 none。
-    """
-    if not client.vision_configured():
-        return _empty()
+        ReceiptRecognition：未识别字段为 None，engine 恒为 llm。
 
+    异常:
+        AiUnavailable：没接视觉模型或调用失败，由路由转成明确错误，不做本地兜底。
+    """
     try:
         payload = client.extract_json(
             client.TASK_RECEIPT,
@@ -65,8 +51,9 @@ def recognize(image: bytes, mime: str) -> ReceiptRecognition:
             mime=mime,
         )
     except client.AiUnavailable as exc:
-        logger.warning("小票识别失败，返回空草稿：%s", exc)
-        return _empty()
+        # 没有本地兜底：失败向上抛，由路由转成 400/503。
+        logger.warning("小票识别失败：%s", exc)
+        raise
 
     warnings: list[str] = []
     raw_warnings = payload.get("warnings")

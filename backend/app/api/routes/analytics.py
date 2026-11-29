@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app import analytics, operations
 from app.api.dependencies import ConnDep
 from app.core.errors import VALIDATION_ERROR_RESPONSES, ApiError
-from app.models import Category, Source
+from app.models import Category, Direction, IncomeCategory, Source
 from app.utils import APP_TZ, ensure_utc
 
 analytics_router = APIRouter(
@@ -73,7 +73,8 @@ class TrendResult(BaseModel):
     """GET /analytics/trend 的响应。"""
 
     months: int = Field(..., description="查询的月份数，与请求参数一致")
-    total_cents: int = Field(..., description="items 各月支出合计，单位「分」")
+    direction: Direction = Field(..., description="趋势方向：expense=支出，income=收入")
+    total_cents: int = Field(..., description="items 各月合计，单位「分」")
     items: list[TrendItem] = Field(..., description="从最早到本月，月份连续")
 
 
@@ -89,7 +90,12 @@ class ExportQuery(BaseModel):
 
     date_from: datetime | None = Field(None, alias="from", description="起始时间（含），ISO 8601 带时区")
     date_to: datetime | None = Field(None, alias="to", description="结束时间（含），ISO 8601 带时区")
-    category: Category | None = Field(None, description="按类别筛选；不传表示全部类别")
+    category: Category | IncomeCategory | None = Field(
+        None, description="按类别筛选；不传表示全部类别"
+    )
+    direction: Direction | None = Field(
+        None, description="按方向筛选；不传表示收支都导出"
+    )
 
     @field_validator("date_from", "date_to")
     @classmethod
@@ -191,6 +197,9 @@ def expense_trend(
         int,
         Query(ge=1, le=24, description="统计最近几个自然月，1~24"),
     ] = 6,
+    direction: Annotated[
+        Direction, Query(description="趋势方向：expense=支出（默认），income=收入")
+    ] = Direction.EXPENSE,
 ) -> TrendResult:
     """查询最近 N 个自然月的支出并按月聚合。
 
@@ -211,12 +220,14 @@ def expense_trend(
     items, _ = operations.list_transactions(
         conn,
         date_from=date_from,
+        direction=direction,
         limit=_MAX_ROWS,
         offset=0,
     )
     trend = analytics.monthly_trend(items, labels)
     return TrendResult(
         months=months,
+        direction=direction,
         total_cents=trend.total_cents,
         items=[
             TrendItem(
@@ -265,6 +276,7 @@ def export_csv(
         date_from=params.date_from,
         date_to=params.date_to,
         category=params.category,
+        direction=params.direction,
         limit=_MAX_ROWS,
         offset=0,
     )

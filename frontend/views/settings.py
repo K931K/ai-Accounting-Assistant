@@ -29,7 +29,7 @@ def _show_current(current: dict) -> None:
             f"更新时间：{current.get('updated_at') or '-'}"
         )
         if not configured:
-            st.info("未配置密钥时，记账与查账会自动退回规则解析，功能仍可用。")
+            st.info("未配置密钥时，解析、查账、小票识别与助手接口会直接报错并提示去配置。")
 
 
 def _save_key(api_key: str, base_url: str, model: str) -> None:
@@ -88,8 +88,12 @@ def _import_csv(upload) -> None:
     errors = result.get("errors") or []
     if errors:
         with st.expander(f"失败明细（前 {len(errors)} 条）"):
-            for line in errors:
-                st.text(line)
+            for item in errors:
+                # 后端返回 [{row, reason}]；兼容只有字符串的情况。
+                if isinstance(item, dict):
+                    st.text(f"第 {item.get('row', '?')} 行：{item.get('reason', '')}")
+                else:
+                    st.text(str(item))
 
 
 def render_settings_page() -> None:
@@ -130,11 +134,11 @@ def render_settings_page() -> None:
 
     col_test, col_clear = st.columns(2)
     with col_test:
-        if st.button("测试连通性", use_container_width=True):
+        if st.button("测试连通性", width="stretch"):
             _test_key(api_key)
     with col_clear:
         if st.button(
-            "清除已保存密钥", use_container_width=True, disabled=current.get("source") != "db"
+            "清除已保存密钥", width="stretch", disabled=current.get("source") != "db"
         ):
             _clear_key()
 
