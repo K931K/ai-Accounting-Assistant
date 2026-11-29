@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from datetime import date, datetime
 
 import streamlit as st
@@ -28,9 +27,6 @@ FORM_FIELDS = (
 # 这里收得更紧一些，避免用户误输入天文数字导致后端写入失败。
 MAX_AMOUNT_YUAN = 1_000_000.0
 
-# 识别到这些字样时默认按 AA 分摊（人数 2）
-_AA_PATTERN = re.compile(r"(?i)\baa\b|平摊|对半|各付")
-
 
 def form_keys(draft: dict) -> dict[str, str]:
     """给每份草稿生成一套独立的控件 key。
@@ -53,9 +49,9 @@ def apply_draft(draft: dict) -> None:
     occurred = to_local(draft.get("occurred_at"))
     total = to_yuan(draft.get("amount_cents"))
     raw_text = (draft.get("raw_text") or "").strip()
-    # 后端提示词约定：说「AA / 平分」且给了总价时 amount 已经是人均金额；
-    # 规则兜底不分摊，返回的仍是总额。所以只有 rule 引擎在这里补一次分摊。
-    split = 2 if (draft.get("engine") == "rule" and _AA_PATTERN.search(raw_text)) else 1
+    # 后端提示词约定：说「AA / 平分」且给了总价时，返回的 amount 已经是人均金额，
+    # 所以这里默认按 1 人处理；要按人数重新分摊时由用户手动改「AA 分摊人数」。
+    split = 1
 
     # 超过单笔上限的钱会被 number_input 静默清零，先截断并提示，别让识别结果凭空消失。
     if total > MAX_AMOUNT_YUAN:
@@ -129,24 +125,14 @@ def render_draft_preview(draft: dict) -> None:
     草稿里未识别的字段在标签上标注，提示用户补充。
     """
     missing = set(draft.get("missing_fields") or [])
-    engine = draft.get("engine")
     st.divider()
     st.subheader("📝 解析结果（可修改后保存）")
-
-    # 后端 /transactions/parse、/receipts/parse 的响应已有 warnings，本页此前只读
-    # missing_fields，用户看不到「收入未保存」「多笔只取第一笔」「金额越界」等提示，
-    # 故新增 warnings 逐条展示：最多 5 条，其余折成一句计数。
-    # 删除 engine == "none" 的 st.warning 分支：文案里的 AI_VISION_MODEL /
-    # AI_VISION_API_KEY 在 AI 分层重构后已废弃，原因改由后端 warnings 给出。
-    # stats.py 的 use_container_width 一并改为 width="stretch"，与文件内新写法一致。
-    if engine == "rule":
-        st.caption("当前由规则解析（未配置大模型），识别结果可能有偏差，请核对。")
 
     if "amount_cents" in missing:
         st.warning("没有识别到金额，请手动填写；金额为 0 时不能保存。")
 
-    # 后端给的整句级与字段级提示：收入被忽略、多笔只取第一笔、金额越界、
-    # 视觉模型不可用等，逐条展示，免得用户只看到一张空表单却不知原因。
+    # warnings 由后端给出：收入被忽略、多笔只取第一笔、金额越界、模型返回的错误等。
+    # 逐条展示，最多 5 条，其余折成一句计数，免得用户只看到一张空表单却不知原因。
     hints = [
         str(item).strip() for item in (draft.get("warnings") or []) if str(item).strip()
     ]

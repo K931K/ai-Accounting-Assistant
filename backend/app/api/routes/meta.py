@@ -23,7 +23,7 @@ def health() -> HealthResponse:
     response_model=AiStatusResponse,
 )
 def ai_status() -> AiStatusResponse:
-    """返回当前模型配置，供前端显示「AI 已接入 / 规则模式」。"""
+    """返回当前模型配置，供前端显示「AI 已接入 / 未接入」。"""
     return AiStatusResponse(
         configured=client.configured(),
         provider="openai",
@@ -31,7 +31,7 @@ def ai_status() -> AiStatusResponse:
         vision_model=client.vision_model_name(),
         vision_configured=client.vision_configured(),
         missing_config=client.missing_config(),
-        fallback="规则解析（关键词 + 正则）",
+        fallback="不兜底：未接入模型时接口直接返回错误并提示配置",
     )
 
 

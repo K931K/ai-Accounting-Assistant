@@ -6,7 +6,7 @@ from fastapi import APIRouter
 
 from app import operations
 from app.ai import query_parse
-from app.api.dependencies import ConnDep
+from app.api.dependencies import ConnDep, call_ai
 from app.core.errors import VALIDATION_ERROR_RESPONSES
 from app.models import CategoryTotal
 from app.schemas import QueryAnswer, QueryIntentOut, QueryRequest, Transaction
@@ -59,7 +59,9 @@ def _pick_category(
 )
 def parse_question(payload: QueryRequest) -> QueryIntentOut:
     """解析问句并返回查询条件。"""
-    intent = query_parse.parse_query(payload.question, datetime.now(UTC))
+    intent = call_ai(
+        "解析这个问题", query_parse.parse_query, payload.question, datetime.now(UTC)
+    )
     return QueryIntentOut(
         category=intent.category,
         # 接口约定时间统一用 UTC，规则兜底给的是北京时间，这里转换。
@@ -92,7 +94,9 @@ def ask_question(payload: QueryRequest, conn: ConnDep) -> QueryAnswer:
         QueryAnswer：命中范围的合计金额、笔数、结论文案；明细模式带 items。
     """
     question = payload.question
-    intent = query_parse.parse_query(question, datetime.now(UTC))
+    intent = call_ai(
+        "解析这个问题", query_parse.parse_query, question, datetime.now(UTC)
+    )
 
     # 没解析出时间也没解析出类别时，不做全量汇总：全量数字看起来像答案，
     # 用户会当成「查询条件生效了」，实际是在读全部账目。

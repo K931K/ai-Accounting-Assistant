@@ -6,8 +6,10 @@
 
 只支持 OpenAI 兼容接口，DeepSeek 官方地址与任意兼容网关都能直接换。
 配置优先取设置接口保存到数据库的值，缺失时回落 backend/.env 的环境变量；
-数据库读取失败静默回落环境变量，未配置密钥时 configured() 为 False，
-调用方走规则兜底，接口本身不会失败。
+数据库读取失败静默回落环境变量。
+
+没有本地兜底：未配置密钥时 require_chat()/require_vision() 抛 AiNotConfigured，
+由路由转成 400 并提示去配置；调用失败抛 AiUnavailable，由路由转成 503。
 """
 
 import base64
@@ -36,9 +38,17 @@ _client = httpx.Client(
 
 
 class AiUnavailable(Exception):
-    """模型服务不可用：未配置、超时、HTTP 错误或返回无法解析。
+    """模型服务不可用：超时、HTTP 错误或返回无法解析。
 
-    调用方捕获后走规则兜底，接口本身仍然返回 200。
+    没有本地兜底，调用方把异常交给路由，由路由转成 503 告知用户。
+    """
+
+
+class AiNotConfigured(AiUnavailable):
+    """没有接入大模型：缺密钥或没有可用的配置。
+
+    由 require_chat()/require_vision() 在调用模型之前抛出，
+    路由据此返回 400 并提示用户去设置页或 .env 配置，而不是静默降级。
     """
 
 
@@ -191,11 +201,8 @@ def missing_config() -> list[str]:
 
 
 def vision_configured() -> bool:
-    """图片识别是否可用：与文本模型同一套配置。
-
-    deepseek-flash 这类多模态模型文本与图片共用一个模型和密钥。
-    """
-    return bool(_api_key())
+    """图片识别是否可用：有视觉模型密钥即可用（缺省回落到文本模型的密钥）。"""
+    return bool(_vision_api_key())
 
 
 def chat_configured() -> bool:
@@ -203,14 +210,55 @@ def chat_configured() -> bool:
     return bool(_api_key())
 
 
+def require_chat(action: str = "使用 AI 功能") -> None:
+    """确认已接入文本大模型；没配置就抛 AiNotConfigured，由路由转成 400。
+
+    参数:
+        action: 拼进错误提示的动作名，例如「解析这句话」。
+    """
+    if not chat_configured():
+        raise AiNotConfigured(
+            f"未接入大模型，无法{action}：请先在设置页或 backend/.env 配置 AI_API_KEY"
+        )
+
+
+def require_vision() -> None:
+    """确认已接入视觉模型；没配置就抛 AiNotConfigured，由路由转成 400。"""
+    if not vision_configured():
+        raise AiNotConfigured(
+            "未接入视觉模型，无法识别小票：请配置 AI_API_KEY，或单独配置 AI_VISION_API_KEY"
+        )
+
+
 def model_name() -> str:
     """当前文本模型名：数据库配置优先，环境变量兜底，用于 /ai/status 展示与请求体。"""
     return _settings_value("model") or os.getenv("AI_MODEL", "deepseek-flash")
 
 
+# ---- OCR / 视觉模型独立配置 ----
+# 三项都可以用环境变量单独指定，留空时回落到文本模型那一套，行为与改造前一致：
+#   AI_VISION_MODEL     视觉模型名，例如 qwen-vl-max、gpt-4o
+#   AI_VISION_BASE_URL  视觉模型的 OpenAI 兼容地址
+#   AI_VISION_API_KEY   视觉模型的密钥
+# 只配视觉不配文本时，记账/查账仍然不可用，但小票识别可以单独跑。
+def _vision_model_name() -> str:
+    """视觉模型名：AI_VISION_MODEL 优先，否则用文本模型名。"""
+    return os.getenv("AI_VISION_MODEL", "").strip() or model_name()
+
+
+def _vision_base_url() -> str:
+    """视觉模型的根地址：AI_VISION_BASE_URL 优先，否则用文本模型的地址。"""
+    return (os.getenv("AI_VISION_BASE_URL", "").strip() or _base_url()).rstrip("/")
+
+
+def _vision_api_key() -> str:
+    """视觉模型的密钥：AI_VISION_API_KEY 优先，否则用文本模型的密钥。"""
+    return os.getenv("AI_VISION_API_KEY", "").strip() or _api_key()
+
+
 def vision_model_name() -> str:
-    """图片识别用的模型名：与文本模型相同，多模态模型不需要单独配置。"""
-    return model_name()
+    """图片识别用的模型名，/ai/status 与请求体共用。"""
+    return _vision_model_name()
 
 
 def _base_url() -> str:
@@ -325,8 +373,13 @@ def _call_openai(system: str, user: str, model: str, image: bytes, mime: str) ->
     if _thinking_disabled():
         payload["thinking"] = {"type": "disabled"}
 
-    headers = {"Authorization": f"Bearer {_api_key()}"}
-    resp = _post_chat(f"{_base_url()}/chat/completions", payload, headers)
+    # 带图片时走视觉模型独立的地址与密钥；没单独配置就回落到文本模型那一套。
+    if image:
+        api_key, base_url = _vision_api_key(), _vision_base_url()
+    else:
+        api_key, base_url = _api_key(), _base_url()
+    headers = {"Authorization": f"Bearer {api_key}"}
+    resp = _post_chat(f"{base_url}/chat/completions", payload, headers)
     return _response_text(resp)
 
 
@@ -458,14 +511,22 @@ def extract_json(
         dict：模型输出的 JSON 对象，字段由调用方校验。
 
     异常:
-        AiUnavailable：未配置、请求失败或返回无法解析，调用方应走规则兜底。
+        AiUnavailable：请求失败或返回无法解析，由路由转成 503。
+        AiNotConfigured：没有可用密钥，由路由转成 400 提示配置。
     """
-    if not configured():
-        raise AiUnavailable("未配置模型服务")
+    if image:
+        # 视觉链路单独判断：只要视觉那一套有密钥就可以识别。
+        if not vision_configured():
+            raise AiNotConfigured("未接入视觉模型，无法识别小票")
+        model = vision_model_name()
+    else:
+        if not configured():
+            raise AiNotConfigured("未接入大模型，无法解析文本")
+        model = model_name()
 
     started = time.perf_counter()
     prompt = f"{user}\n\n上次输出有这些问题：{hint}\n只返回修正后的 JSON。" if hint else user
-    raw = _call_openai(system, prompt, model_name(), image, mime)
+    raw = _call_openai(system, prompt, model, image, mime)
 
     result = _parse_json(raw)
     logger.info(

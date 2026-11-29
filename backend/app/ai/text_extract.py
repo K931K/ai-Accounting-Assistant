@@ -4,7 +4,7 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from app.ai import client, prompts, rules
+from app.ai import client, prompts
 from app.ai.cleaning import amount_cents, category, merchant, occurred_at
 from app.models import Category
 from app.utils import APP_TZ, MAX_AMOUNT_CENTS
@@ -210,36 +210,22 @@ def extract(text: str) -> TextExtraction:
     返回:
         TextExtraction：items 为空表示没有可记账的消费；engine 为 llm 或 rule。
     """
-    if client.configured():
-        try:
-            items, ignored, problems = _parse_payload(_ask(text, ""), text)
-            if problems:
-                try:
-                    retry_payload = _ask(text, "；".join(problems))
-                    retry_items, retry_ignored, _ = _parse_payload(retry_payload, text)
-                    # 两次都保留，取字段更全的那次，避免修复反而变差。
-                    if _quality(retry_items) >= _quality(items):
-                        items, ignored = retry_items, retry_ignored
-                except client.AiUnavailable as exc:
-                    logger.warning("修复重试失败，沿用第一次结果：%s", exc)
+    try:
+        items, ignored, problems = _parse_payload(_ask(text, ""), text)
+        if problems:
+            try:
+                retry_payload = _ask(text, "；".join(problems))
+                retry_items, retry_ignored, _ = _parse_payload(retry_payload, text)
+                # 两次都保留，取字段更全的那次，避免修复反而变差。
+                if _quality(retry_items) >= _quality(items):
+                    items, ignored = retry_items, retry_ignored
+            except client.AiUnavailable as exc:
+                logger.warning("修复重试失败，沿用第一次结果：%s", exc)
 
-            if items or ignored:
-                return TextExtraction(tuple(items), tuple(ignored), "llm")
-            return TextExtraction((), (), "llm", ("没识别出消费金额，可以补充金额再试",))
-        except client.AiUnavailable as exc:
-            # 模型不可用不影响记账，退回规则解析并在日志里留痕。
-            logger.warning("文本抽取退回规则解析：%s", exc)
-
-    parsed = rules.parse_text(text)
-    item = ExpenseItem(
-        amount_cents=parsed["amount_cents"],
-        merchant=None,
-        occurred_at=None,
-        category=parsed["category"],
-        raw_text=text,
-        confidence=_confidence(
-            parsed["amount_cents"], None, None, parsed["category"], engine="rule"
-        ),
-        warnings=("大模型不可用，已用关键词规则解析",),
-    )
-    return TextExtraction((item,), (), "rule")
+        if items or ignored:
+            return TextExtraction(tuple(items), tuple(ignored), "llm")
+        return TextExtraction((), (), "llm", ("没识别出消费金额，可以补充金额再试",))
+    except client.AiUnavailable as exc:
+        # 没有本地兜底：模型调用失败向上抛，由路由转成 503。
+        logger.warning("文本抽取失败：%s", exc)
+        raise

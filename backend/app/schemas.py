@@ -95,8 +95,8 @@ class TransactionDraft(BaseModel):
         description="字段级与整句级提示，例如「金额超出范围」「看起来是收入」",
     )
     engine: str = Field(
-        "rule",
-        description="解析引擎：llm=大模型，rule=规则兜底，none=未识别（图片未配置视觉模型）",
+        "llm",
+        description="解析引擎：恒为 llm；没有本地兜底，未接入大模型时接口直接返回错误",
     )
 
     @field_validator("occurred_at")
@@ -246,7 +246,7 @@ class QueryIntentOut(BaseModel):
         description="total=合计金额，count=笔数，top=哪类最多，list=明细，unknown=没解析出条件",
     )
     confidence: float = Field(..., ge=0.0, le=1.0, description="解析置信度")
-    engine: str = Field(..., description="llm=大模型解析，rule=规则兜底")
+    engine: str = Field(..., description="llm=大模型解析；没有本地兜底，未接入模型时接口直接报错")
     understood: bool = Field(
         ...,
         description="是否解析出可执行的查询条件；false 时 /query/ask 只给提示，不做汇总",
@@ -265,7 +265,7 @@ class QueryAnswer(BaseModel):
     count: int = Field(..., description="命中范围的账目笔数")
     answer: str = Field(..., description="结论文案，可直接显示")
     items: list[Transaction] = Field(default_factory=list, description="明细，仅 list 意图有值")
-    engine: str = Field(..., description="llm=大模型解析，rule=规则兜底")
+    engine: str = Field(..., description="llm=大模型解析；没有本地兜底，未接入模型时接口直接报错")
 
 
 class CategoryStat(BaseModel):
@@ -387,7 +387,7 @@ class AiStatusResponse(BaseModel):
         default_factory=list,
         description="当前 provider 缺失的环境变量名；空列表表示配置齐全，AI 链路会真的走模型",
     )
-    fallback: str = Field(..., description="不可用时的兜底方式")
+    fallback: str = Field(..., description="模型不可用时的行为说明")
 
 
 class ChatRequest(BaseModel):
@@ -417,12 +417,10 @@ class ChatResponse(BaseModel):
         None, description="预留给外部会话平台的会话 id，当前恒为 null"
     )
     reply: str = Field(..., description="助手回复")
-    engine: str = Field(
-        ..., description="llm=兼容接口按历史生成，local=本地兜底"
-    )
+    engine: str = Field(..., description="llm=兼容接口按历史生成；没有本地兜底")
     actions: list[ChatAction] = Field(
         default_factory=list,
-        description="本轮实际执行的查账工具记录；本地兜底时为空",
+        description="本轮实际执行的查账工具记录",
     )
 
 

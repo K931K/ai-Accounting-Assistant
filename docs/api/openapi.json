@@ -243,8 +243,12 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "description": "账目 id",
               "title": "Transaction Id"
-            }
+            },
+            "description": "账目 id"
           }
         ],
         "responses": {
@@ -552,7 +556,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "pattern": "^[12]\\d{3}-(0[1-9]|1[0-2])$",
               "description": "月份，格式 YYYY-MM",
               "examples": [
                 "2026-11"
@@ -641,6 +645,8 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
               "description": "预算 id",
               "title": "Budget Id"
             },
@@ -1155,7 +1161,7 @@
           "运维"
         ],
         "summary": "大模型接入状态",
-        "description": "返回当前模型配置，供前端显示「AI 已接入 / 规则模式」。",
+        "description": "返回当前模型配置，供前端显示「AI 已接入 / 未接入」。",
         "operationId": "ai_status_ai_status_get",
         "responses": {
           "200": {
@@ -1393,7 +1399,7 @@
           "fallback": {
             "type": "string",
             "title": "Fallback",
-            "description": "不可用时的兜底方式"
+            "description": "模型不可用时的行为说明"
           }
         },
         "type": "object",
@@ -1823,7 +1829,7 @@
           "engine": {
             "type": "string",
             "title": "Engine",
-            "description": "llm=兼容接口按历史生成，local=本地兜底"
+            "description": "llm=兼容接口按历史生成；没有本地兜底"
           },
           "actions": {
             "items": {
@@ -1831,7 +1837,7 @@
             },
             "type": "array",
             "title": "Actions",
-            "description": "本轮实际执行的查账工具记录；本地兜底时为空"
+            "description": "本轮实际执行的查账工具记录"
           }
         },
         "type": "object",
@@ -2116,7 +2122,7 @@
           "engine": {
             "type": "string",
             "title": "Engine",
-            "description": "llm=大模型解析，rule=规则兜底"
+            "description": "llm=大模型解析；没有本地兜底，未接入模型时接口直接报错"
           }
         },
         "type": "object",
@@ -2185,7 +2191,7 @@
           "engine": {
             "type": "string",
             "title": "Engine",
-            "description": "llm=大模型解析，rule=规则兜底"
+            "description": "llm=大模型解析；没有本地兜底，未接入模型时接口直接报错"
           },
           "understood": {
             "type": "boolean",
@@ -2430,8 +2436,8 @@
           "engine": {
             "type": "string",
             "title": "Engine",
-            "description": "解析引擎：llm=大模型，rule=规则兜底，none=未识别（图片未配置视觉模型）",
-            "default": "rule"
+            "description": "解析引擎：恒为 llm；没有本地兜底，未接入大模型时接口直接返回错误",
+            "default": "llm"
           }
         },
         "type": "object",

@@ -42,38 +42,20 @@ def parse_query(question: str, now: datetime) -> QueryIntent:
     返回:
         QueryIntent：没有限定条件时 category 与起止时间都为 None。
     """
-    if client.configured():
-        try:
-            payload = client.extract_json(
-                client.TASK_QUERY,
-                prompts.render(prompts.QUERY_PROMPT, now),
-                question,
-            )
-            date_from, date_to = date_range(
-                payload.get("date_from"), payload.get("date_to")
-            )
-            parsed_category = category(payload.get("category"))
-            return QueryIntent(
-                category=parsed_category,
-                date_from=date_from,
-                date_to=date_to,
-                intent=_intent(payload.get("intent")),
-                confidence=confidence(payload.get("confidence")),
-                engine="llm",
-                understood=rules.question_understood(question, parsed_category, date_from, date_to),
-            )
-        except client.AiUnavailable as exc:
-            logger.warning("查询解析退回规则：%s", exc)
-
-    parsed = rules.parse_question(question, now)
+    # 没有本地兜底：模型调用失败向上抛，由路由转成 503。
+    payload = client.extract_json(
+        client.TASK_QUERY,
+        prompts.render(prompts.QUERY_PROMPT, now),
+        question,
+    )
+    date_from, date_to = date_range(payload.get("date_from"), payload.get("date_to"))
+    parsed_category = category(payload.get("category"))
     return QueryIntent(
-        category=parsed["category"],
-        date_from=parsed["date_from"],
-        date_to=parsed["date_to"],
-        intent=parsed["intent"],
-        confidence=parsed["confidence"],
-        engine="rule",
-        understood=rules.question_understood(
-            question, parsed["category"], parsed["date_from"], parsed["date_to"]
-        ),
+        category=parsed_category,
+        date_from=date_from,
+        date_to=date_to,
+        intent=_intent(payload.get("intent")),
+        confidence=confidence(payload.get("confidence")),
+        engine="llm",
+        understood=rules.question_understood(question, parsed_category, date_from, date_to),
     )

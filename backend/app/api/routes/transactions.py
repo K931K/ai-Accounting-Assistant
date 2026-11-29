@@ -6,7 +6,7 @@ from fastapi import APIRouter, Path, Query, status
 
 from app import operations
 from app.ai import text_extract
-from app.api.dependencies import ConnDep
+from app.api.dependencies import ConnDep, call_ai
 from app.core.errors import VALIDATION_ERROR_RESPONSES, ApiError, ErrorResponse
 from app.models import Source
 from app.schemas import (
@@ -107,15 +107,15 @@ def parse_text(payload: ParseTextRequest, conn: ConnDep) -> TransactionDraft:
         missing_fields 列出所有值为 None 的字段；warnings 是识别提示。
 
     调用关系:
-        text_extract.extract() 优先调大模型、失败退回规则 ->
-        operations.new_draft_id() 生成 draft_id -> operations.save_draft() 写入草稿。
+        call_ai() 先确认已接入大模型（没配置直接 400）-> text_extract.extract() 调模型
+        -> operations.new_draft_id() 生成 draft_id -> operations.save_draft() 写入草稿。
 
     多笔处理:
         当前响应仍是一份草稿，模型识别出多笔时保存第一笔，其余在 warnings 里说明，
         等前端支持多张确认卡后，再改成返回草稿数组。
     """
     text = payload.text
-    extraction = text_extract.extract(text)
+    extraction = call_ai("解析这句话", text_extract.extract, text)
 
     warnings = _ignored_warnings(extraction.ignored) + list(extraction.warnings)
     primary = extraction.items[0] if extraction.items else None
