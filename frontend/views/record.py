@@ -126,7 +126,7 @@ def render_draft_preview(draft: dict) -> None:
     # 故新增 warnings 逐条展示：最多 5 条，其余折成一句计数。
     # 删除 engine == "none" 的 st.warning 分支：文案里的 AI_VISION_MODEL /
     # AI_VISION_API_KEY 在 AI 分层重构后已废弃，原因改由后端 warnings 给出。
-    # stats.py:282 的 use_container_width 改为 width="stretch"，与同文件另三处一致。
+    # stats.py 的 use_container_width 一并改为 width="stretch"，与文件内新写法一致。
     if engine == "rule":
         st.caption("当前由规则解析（未配置大模型），识别结果可能有偏差，请核对。")
 
@@ -198,7 +198,7 @@ def render_draft_preview(draft: dict) -> None:
                     f"{CATEGORY_ICONS.get(cat, '📦')} {cat}",
                     key=f"cat_{keys['form_money']}_{cat}",
                     type="primary" if cat == selected_category else "secondary",
-                    use_container_width=True,
+                    width="stretch",
                 ):
                     st.session_state[keys["form_category"]] = cat
                     st.rerun()
@@ -221,7 +221,7 @@ def render_draft_preview(draft: dict) -> None:
         )
     st.text_input("备注", key=keys["form_note"], max_chars=200)
 
-    submitted = st.button("💾 保存账单", type="primary", use_container_width=True)
+    submitted = st.button("💾 保存账单", type="primary", width="stretch")
 
     if not submitted:
         return

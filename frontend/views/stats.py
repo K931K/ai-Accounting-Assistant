@@ -198,7 +198,7 @@ def render_stats_page() -> None:
                     label,
                     key=f"stats_cat_{name}",
                     type="primary" if name == selected else "secondary",
-                    use_container_width=True,
+                    width="stretch",
                 ):
                     st.session_state["stats_category"] = name
                     st.rerun()
@@ -517,7 +517,7 @@ def render_stats_page() -> None:
             "全部",
             key="stats_clear_day",
             on_click=_clear_pick_day,
-            use_container_width=True,
+            width="stretch",
         )
 
     day_from, day_to = date_from, date_to
