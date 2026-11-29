@@ -12,6 +12,7 @@ from views.query import render_query_page
 from views.stats import render_stats_page
 from views.budget import render_budget_page
 from views.assistant import render_assistant_page
+from views.settings import render_settings_page
 
 
 PAGES = {
@@ -20,6 +21,7 @@ PAGES = {
     "stats": "📊 账单与统计",
     "budget": "🎯 预算管理",
     "assistant": "💬 智能助手",
+    "settings": "⚙️ 设置",
 }
 
 
@@ -81,6 +83,7 @@ def main() -> None:
         "stats": render_stats_page,
         "budget": render_budget_page,
         "assistant": render_assistant_page,
+        "settings": render_settings_page,
     }[selected_key]()
 
     st.divider()

@@ -254,6 +254,8 @@ def render_draft_preview(draft: dict) -> None:
         return
 
     st.session_state.pop("draft", None)
+    # 月度/每日图表带缓存，数据变动后清掉，避免统计页看到旧数字
+    st.cache_data.clear()
     flash("保存成功，已写入数据库。")
     st.rerun()
 
