@@ -1,6 +1,6 @@
 """多轮对话历史：取最近若干条消息作为模型上下文。"""
 
-from pymysql.connections import Connection
+from app.core.database import Connection
 
 from app import operations
 

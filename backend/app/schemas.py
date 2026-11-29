@@ -440,3 +440,63 @@ class SessionHistory(BaseModel):
     session_id: str = Field(..., description="会话 id")
     conversation_id: str | None = Field(None, description="预留给外部会话平台的会话 id，当前恒为 null")
     messages: list[ChatMessage] = Field(..., description="按时间正序的消息列表")
+
+
+class AiSettingsOut(BaseModel):
+    """GET /settings/ai 的响应：当前生效的模型配置。
+
+    来自数据库（页面保存）或 backend/.env，两者都没有密钥时 configured 为 false、source 为 none。
+    永远不返回明文密钥，只有掩码。
+    """
+
+    configured: bool = Field(..., description="是否已有可用密钥（数据库或环境变量）")
+    provider: str = Field(..., description="模型接入方式，当前固定为 openai（OpenAI 兼容接口）")
+    model: str = Field(..., description="当前生效的模型名")
+    base_url: str = Field(..., description="当前生效的 OpenAI 兼容地址")
+    key_masked: str | None = Field(
+        None,
+        description="密钥掩码，只显示前 3 位与后 4 位（例如 sk-…4f2a）；没有任何密钥时为 null",
+    )
+    updated_at: datetime | None = Field(
+        None,
+        description="数据库配置的最后保存时间，UTC；来源为环境变量时为 null",
+    )
+    source: str = Field(..., description="配置来源：db=数据库，env=环境变量，none=未配置")
+
+
+class AiSettingsUpdate(BaseModel):
+    """PUT /settings/ai 的请求体。
+
+    api_key 必填；base_url 与 model 不传时沿用当前生效值。
+    """
+
+    api_key: str = Field(
+        ...,
+        max_length=200,
+        description="模型密钥，去首尾空白后长度至少 8 位，且不能包含空白字符",
+        examples=["sk-xxxxxxxxxxxxxxxxxxxxxxxx"],
+    )
+    base_url: str | None = Field(
+        None,
+        max_length=200,
+        description="OpenAI 兼容地址；不传沿用当前值，传了必须以 http:// 或 https:// 开头",
+        examples=["https://api.deepseek.com/v1"],
+    )
+    model: str | None = Field(
+        None,
+        max_length=100,
+        description="模型名；不传沿用当前值",
+        examples=["deepseek-flash"],
+    )
+
+
+class AiSettingsTestResult(BaseModel):
+    """POST /settings/ai/test 的响应：一次最小模型调用的结果。
+
+    失败不抛 5xx，只用 ok=false + error 说明原因，前端可直接展示。
+    """
+
+    ok: bool = Field(..., description="模型服务是否返回成功")
+    latency_ms: int = Field(..., ge=0, description="本次请求耗时，毫秒")
+    model: str = Field(..., description="本次测试使用的模型名")
+    error: str | None = Field(None, description="失败原因，可直接展示；成功时为 null")

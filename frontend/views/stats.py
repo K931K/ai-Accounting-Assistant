@@ -279,7 +279,7 @@ def render_stats_page() -> None:
                     alt.Tooltip("金额:Q", format=",.2f"),
                 ],
             ),
-            use_container_width=True,
+            width="stretch",
         )
     else:
         empty_state("📈", "还没有趋势数据", "记几笔账之后，这里会显示最近 6 个月的支出变化")

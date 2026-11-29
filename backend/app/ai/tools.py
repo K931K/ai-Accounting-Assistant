@@ -8,7 +8,7 @@ execute() 只按工具名分发，参数校验与 SQL 查询在 tool_queries 里
 方便模型直接复述。
 """
 
-from pymysql.connections import Connection
+from app.core.database import Connection
 
 from app.ai import tool_queries
 from app.ai.tool_queries import ToolError

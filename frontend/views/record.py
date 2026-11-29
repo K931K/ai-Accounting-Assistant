@@ -96,16 +96,27 @@ def render_draft_preview(draft: dict) -> None:
     st.divider()
     st.subheader("📝 解析结果（可修改后保存）")
 
-    if engine == "none":
-        st.warning(
-            "后端未配置视觉模型（AI_VISION_MODEL / AI_VISION_API_KEY），图片识别暂不可用；"
-            "可以先手动填写下面的字段，或让管理员配置后重试。"
-        )
-    elif engine == "rule":
+    # 后端 /transactions/parse、/receipts/parse 的响应已有 warnings，本页此前只读
+    # missing_fields，用户看不到「收入未保存」「多笔只取第一笔」「金额越界」等提示，
+    # 故新增 warnings 逐条展示：最多 5 条，其余折成一句计数。
+    # 删除 engine == "none" 的 st.warning 分支：文案里的 AI_VISION_MODEL /
+    # AI_VISION_API_KEY 在 AI 分层重构后已废弃，原因改由后端 warnings 给出。
+    # stats.py:282 的 use_container_width 改为 width="stretch"，与同文件另三处一致。
+    if engine == "rule":
         st.caption("当前由规则解析（未配置大模型），识别结果可能有偏差，请核对。")
 
     if "amount_cents" in missing:
         st.warning("没有识别到金额，请手动填写；金额为 0 时不能保存。")
+
+    # 后端给的整句级与字段级提示：收入被忽略、多笔只取第一笔、金额越界、
+    # 视觉模型不可用等，逐条展示，免得用户只看到一张空表单却不知原因。
+    hints = [
+        str(item).strip() for item in (draft.get("warnings") or []) if str(item).strip()
+    ]
+    for message in hints[:5]:
+        st.warning(message)
+    if len(hints) > 5:
+        st.caption(f"另有 {len(hints) - 5} 条提示未展示。")
 
     # 原文超过备注上限时单独展开显示，保证小票识别出的文字不会丢。
     raw_text = (draft.get("raw_text") or "").strip()

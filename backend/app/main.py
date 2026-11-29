@@ -44,6 +44,8 @@ app = FastAPI(
         {"name": "小票识别", "description": "上传小票或支付截图，生成待确认的草稿"},
         {"name": "智能助手", "description": "多轮对话：后端带历史调用兼容接口，本地兜底单轮解析"},
         {"name": "统计", "description": "按类别汇总支出"},
+        {"name": "分析", "description": "CSV 导入、月度趋势与导出"},
+        {"name": "设置", "description": "AI 模型与 API Key 配置"},
         {"name": "预算", "description": "按月设置预算并判断是否接近或超出上限"},
         {"name": "元数据", "description": "类别下拉框等基础数据"},
         {"name": "运维", "description": "健康检查"},

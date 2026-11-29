@@ -13,15 +13,9 @@ _DOTENV_PATH = Path(__file__).resolve().parents[2] / ".env"
 load_dotenv(_DOTENV_PATH)
 
 # 环境变量缺省值与本机开发环境一致；生产部署用环境变量覆盖。
-DB_NAME = os.getenv("DB_NAME", "ledger")
-_DB_CONFIG = {
-    "host": os.getenv("DB_HOST", "127.0.0.1"),
-    "port": int(os.getenv("DB_PORT", "3306")),
-    "user": os.getenv("DB_USER", "root"),
-    "password": os.getenv("DB_PASSWORD", ""),
-    "charset": "utf8mb4",
-}
+_ROOT = Path(__file__).resolve().parents[2]
+DB_PATH = os.getenv("DB_PATH", str(_ROOT / "ledger.db"))
 
-# 建表脚本：backend/schema.sql 是唯一的表结构来源，应用启动时读取并执行。
-# 脚本里的 create database / use 由代码跳过，库名统一走 DB_NAME。
-_SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schema.sql"
+# 建表脚本：backend/schema_sqlite.sql 是唯一的表结构来源，应用启动时读取并执行。
+# 脚本全部是 CREATE ... IF NOT EXISTS，重复执行不会改动已有表和数据。
+_SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schema_sqlite.sql"

@@ -1,10 +1,11 @@
-# 后端镜像。数据库是 MySQL，连接参数通过环境变量在运行时注入：
-#   DB_HOST / DB_PORT / DB_USER / DB_PASSWORD / DB_NAME
-# 容器里的 127.0.0.1 指向容器自身，连宿主机的 MySQL 要传宿主机地址。
+# 后端镜像。数据库是 SQLite：Python 标准库自带，无需装驱动、无需外部数据库服务。
+# 数据库文件位置由环境变量 DB_PATH 决定，容器内默认 /app/data/ledger.db；
+# 用数据卷挂载即可持久化：docker run -v ledger-data:/app/data -p 8000:8000 镜像名
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    DB_PATH=/app/data/ledger.db
 
 WORKDIR /app
 
@@ -15,15 +16,18 @@ ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" \
     fastapi \
     "uvicorn[standard]" \
-    pymysql \
     cryptography \
     python-dotenv \
     httpx \
-    python-multipart
+    python-multipart \
+    pandas
+
+# 数据目录：SQLite 文件写在这里，配合 -v 挂载不会随容器删除丢数据。
+RUN mkdir -p /app/data
 
 COPY app ./app
 # 建表脚本在运行时读取，必须一起进镜像。
-COPY schema.sql .
+COPY schema_sqlite.sql .
 
 EXPOSE 8000
 

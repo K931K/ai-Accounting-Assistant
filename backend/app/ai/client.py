@@ -5,7 +5,8 @@
 - extract_json() 是抽取任务的统一入口：拼提示、调模型、把正文解析成 JSON 对象。
 
 只支持 OpenAI 兼容接口，DeepSeek 官方地址与任意兼容网关都能直接换。
-配置全在环境变量里，见 backend/.env.example；未配置密钥时 configured() 为 False，
+配置优先取设置接口保存到数据库的值，缺失时回落 backend/.env 的环境变量；
+数据库读取失败静默回落环境变量，未配置密钥时 configured() 为 False，
 调用方走规则兜底，接口本身不会失败。
 """
 
@@ -19,6 +20,7 @@ import time
 import httpx
 
 from app.core import config as _config  # noqa: F401  触发 backend/.env 加载
+from app.core import settings as _settings
 
 logger = logging.getLogger(__name__)
 
@@ -156,9 +158,21 @@ def _thinking_disabled() -> bool:
     return os.getenv("AI_THINKING", "").strip().lower() not in {"on", "true", "1", "enabled"}
 
 
+def _settings_value(name: str) -> str:
+    """从数据库配置里读一个字符串字段，读不到返回空串。
+
+    设置表异常（未建表、数据库连不上）时静默返回空串，调用方继续用环境变量，
+    保证记账、查账等主流程不受设置表影响。
+    """
+    try:
+        return str(_settings.read_cached().get(name) or "")
+    except Exception:  # noqa: BLE001 配置读取失败按未配置处理
+        return ""
+
+
 def _api_key() -> str:
-    """OpenAI 兼容接口的文本模型密钥。"""
-    return os.getenv("AI_API_KEY", "").strip()
+    """OpenAI 兼容接口的文本模型密钥：数据库配置优先，环境变量兜底。"""
+    return _settings_value("key_plain") or os.getenv("AI_API_KEY", "").strip()
 
 
 def configured() -> bool:
@@ -167,10 +181,10 @@ def configured() -> bool:
 
 
 def missing_config() -> list[str]:
-    """当前缺哪些环境变量，用于排障时指名道姓。
+    """当前缺哪些配置项，用于排障时指名道姓。
 
     返回:
-        缺失的变量名列表；空列表表示配置齐全，AI 链路会真的走模型而不是规则。
+        缺失的配置项列表；空列表表示配置齐全，AI 链路会真的走模型而不是规则。
         只判断「有没有填」，不校验值是否有效，密钥写错由调用失败时的日志暴露。
     """
     return [] if _api_key() else ["AI_API_KEY"]
@@ -190,8 +204,8 @@ def chat_configured() -> bool:
 
 
 def model_name() -> str:
-    """当前文本模型名，用于 /ai/status 展示与请求体。"""
-    return os.getenv("AI_MODEL", "deepseek-flash")
+    """当前文本模型名：数据库配置优先，环境变量兜底，用于 /ai/status 展示与请求体。"""
+    return _settings_value("model") or os.getenv("AI_MODEL", "deepseek-flash")
 
 
 def vision_model_name() -> str:
@@ -200,8 +214,11 @@ def vision_model_name() -> str:
 
 
 def _base_url() -> str:
-    """OpenAI 兼容服务的根地址，去掉结尾斜杠。"""
-    return os.getenv("AI_BASE_URL", "https://api.deepseek.com/v1").rstrip("/")
+    """OpenAI 兼容服务的根地址：数据库配置优先，环境变量兜底，去掉结尾斜杠。"""
+    base_url = _settings_value("base_url") or os.getenv(
+        "AI_BASE_URL", "https://api.deepseek.com/v1"
+    )
+    return base_url.rstrip("/")
 
 
 def _strip_code_fence(text: str) -> str:

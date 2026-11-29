@@ -12,7 +12,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 
-from pymysql.connections import Connection
+from app.core.database import Connection
 
 from app.ai import client, memory, prompts, tools
 from app.utils import APP_TZ

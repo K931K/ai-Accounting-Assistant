@@ -1,64 +1,43 @@
-"""数据库连接与建表：连接、请求级依赖、启动建库与补列。"""
+"""数据库连接与建表：SQLite 连接、请求级依赖、启动建表。"""
 
+import sqlite3
+from contextlib import closing
 from collections.abc import Iterator
+from pathlib import Path
 
-import pymysql
-from pymysql.connections import Connection
-from pymysql.cursors import DictCursor
+from app.core.config import DB_PATH, _SCHEMA_PATH
 
-from app.core.config import DB_NAME, _DB_CONFIG, _SCHEMA_PATH
+# 其他模块的 Connection 类型注解统一从这里再导出，不再直接依赖驱动模块。
+Connection = sqlite3.Connection
 
-def _schema_statements() -> list[str]:
-    """把 schema.sql 拆成单条可执行语句。
 
-    只保留建表语句：create database 与 use 会按环境变量另做处理，
-    否则脚本里写死的 ledger 会覆盖 DB_NAME。
+def _dict_row(cursor: sqlite3.Cursor, row: tuple) -> dict:
+    """替代 pymysql 的 DictCursor：查询结果按 {列名: 值} 返回。"""
+    return {column[0]: value for column, value in zip(cursor.description, row)}
+
+
+def create_conn() -> Connection:
+    """新建一条 SQLite 连接。
+
+    返回的 Connection 已配置：
+        - row_factory：查询返回 dict，与旧 MySQL 层行为对齐；
+        - timeout=15：写锁等待上限，防 "database is locked" 秒失败；
+        - check_same_thread=False：FastAPI 的同步依赖与接口函数可能落在不同线程，
+          连接在依赖里创建、在接口里使用，不做跨线程检查；
+        - WAL 日志：读写并发友好；
+        - foreign_keys 开启：SQLite 默认不开，外键约束必须显式打开。
     """
-    raw = _SCHEMA_PATH.read_text(encoding="utf-8")
-    # 去掉整行注释，避免注释里的分号干扰拆分。
-    body = "\n".join(
-        line for line in raw.splitlines() if not line.strip().startswith("--")
-    )
-    statements: list[str] = []
-    for chunk in body.split(";"):
-        statement = chunk.strip()
-        if not statement:
-            continue
-        lowered = statement.lower()
-        if lowered.startswith("create database") or lowered.startswith("use "):
-            continue
-        statements.append(statement)
-    return statements
-
-
-def create_conn(*, with_database: bool = True) -> Connection:
-    """新建一条 MySQL 连接。
-
-    参数:
-        with_database: 为 False 时不带库名，用于建库前的连接。
-
-    返回:
-        pymysql Connection；行数据以 dict 返回（DictCursor），autocommit 关闭。
-
-    异常:
-        连不上时抛 RuntimeError，并把 host / port / 用户带在消息里，方便定位配置问题。
-    """
-    config = dict(_DB_CONFIG)
-    if with_database:
-        config["database"] = DB_NAME
-    try:
-        return pymysql.connect(cursorclass=DictCursor, autocommit=False, **config)
-    except pymysql.MySQLError as exc:
-        raise RuntimeError(
-            f"MySQL 连接失败：{config['host']}:{config['port']}，"
-            f"用户 {config['user']}，库 {DB_NAME}；原始错误：{exc}"
-        ) from exc
+    conn = sqlite3.connect(DB_PATH, timeout=15, check_same_thread=False)
+    conn.row_factory = _dict_row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    return conn
 
 
 def get_conn() -> Iterator[Connection]:
     """为单个请求创建连接，请求结束后关闭。
 
-    路由函数处理中抛异常时先回滚，避免半截写入留在事务里；
+    路由处理中抛异常时先回滚，避免半截写入留在事务里；
     正常结束时由各 store 函数自己 commit。
     """
     conn = create_conn()
@@ -71,66 +50,43 @@ def get_conn() -> Iterator[Connection]:
         conn.close()
 
 
-def _column_exists(cur: DictCursor, table: str, column: str) -> bool:
-    """查询 information_schema，判断表里是否已有该列。"""
+def _column_exists(cur: sqlite3.Cursor, table: str, column: str) -> bool:
+    """用 PRAGMA table_info 判断表里是否已有该列（替代 information_schema）。"""
+    cur.execute(f"PRAGMA table_info({table})")
+    return any(row["name"] == column for row in cur.fetchall())
+
+
+def _index_exists(cur: sqlite3.Cursor, index: str) -> bool:
+    """用 sqlite_master 判断索引是否已存在。"""
     cur.execute(
-        "SELECT 1 FROM information_schema.columns "
-        "WHERE table_schema = DATABASE() AND table_name = %s AND column_name = %s",
-        (table, column),
+        "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?",
+        (index,),
     )
     return cur.fetchone() is not None
 
 
-def _index_exists(cur: DictCursor, table: str, index: str) -> bool:
-    """查询 information_schema，判断表里是否已有该索引。"""
-    cur.execute(
-        "SELECT 1 FROM information_schema.statistics "
-        "WHERE table_schema = DATABASE() AND table_name = %s AND index_name = %s",
-        (table, index),
-    )
-    return cur.fetchone() is not None
-
-
-def _upgrade_schema(cur: DictCursor) -> None:
-    """给按 schema.sql 建好的老库补齐新增的列与索引。
-
-    只做加法：已有列和数据都不动；merchant 等字段长度以 schema.sql 为准。
-    """
+def _upgrade_schema(cur: sqlite3.Cursor) -> None:
+    """给老库补齐新增的列与索引，只做加法。"""
     if not _column_exists(cur, "transactions", "note"):
-        cur.execute("ALTER TABLE transactions ADD COLUMN note VARCHAR(200) NULL AFTER status")
-    if not _index_exists(cur, "transactions", "ix_transactions_occurred"):
-        cur.execute("ALTER TABLE transactions ADD INDEX ix_transactions_occurred (occurred_at)")
-    if not _index_exists(cur, "transactions", "ix_transactions_category_occurred"):
+        cur.execute("ALTER TABLE transactions ADD COLUMN note TEXT")
+    if not _index_exists(cur, "ix_transactions_occurred"):
         cur.execute(
-            "ALTER TABLE transactions "
-            "ADD INDEX ix_transactions_category_occurred (category, occurred_at)"
+            "CREATE INDEX IF NOT EXISTS ix_transactions_occurred "
+            "ON transactions (occurred_at)"
         )
-    if not _index_exists(cur, "budgets", "uq_budgets_period_category"):
+    if not _index_exists(cur, "ix_transactions_category_occurred"):
         cur.execute(
-            "ALTER TABLE budgets "
-            "ADD UNIQUE KEY uq_budgets_period_category (period, category)"
+            "CREATE INDEX IF NOT EXISTS ix_transactions_category_occurred "
+            "ON transactions (category, occurred_at)"
         )
 
 
 def init_db() -> None:
-    """应用启动时确保库和表存在。
-
-    先不带库名连接执行 CREATE DATABASE，再连库执行建表与补列；
-    已存在的表和列不会重建，字段类型变更需要单独的迁移脚本。
-    """
-    bootstrap = create_conn(with_database=False)
-    try:
-        with bootstrap.cursor() as cur:
-            cur.execute(f"CREATE DATABASE IF NOT EXISTS `{DB_NAME}` DEFAULT CHARSET utf8mb4")
-        bootstrap.commit()
-    finally:
-        bootstrap.close()
-
+    """应用启动时确保表存在：直接执行 schema_sqlite.sql（幂等）。"""
     conn = create_conn()
     try:
-        with conn.cursor() as cur:
-            for statement in _schema_statements():
-                cur.execute(statement)
+        conn.executescript(Path(_SCHEMA_PATH).read_text(encoding="utf-8"))
+        with closing(conn.cursor()) as cur:
             _upgrade_schema(cur)
         conn.commit()
     finally:

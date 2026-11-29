@@ -20,8 +20,9 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from pymysql import DataError, MySQLError
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from sqlite3 import  Error as SQLiteError, IntegrityError
+
 
 logger = logging.getLogger(__name__)
 
@@ -97,8 +98,8 @@ def register_error_handlers(app: FastAPI) -> None:
     - ApiError -> _api_error：使用异常实例自带的 code/message/status_code/detail；
     - RequestValidationError -> _validation_error：固定 422 + INVALID_REQUEST；
     - StarletteHTTPException -> _http_error：按 _HTTP_ERROR_CODES 映射 404/405 等；
-    - DataError -> _data_error：字段超范围转 400，兜住写库前的漏网数据；
-    - MySQLError -> _db_error：其余数据库错误统一 503，不把驱动堆栈吐给前端。
+    - IntegrityError -> _integrity_error：违反字段约束转 400，兜住写库前的漏网数据；
+    - sqlite3.Error -> _db_error：其余数据库错误统一 503，不把驱动堆栈吐给前端。
     """
 
     @app.exception_handler(ApiError)
@@ -145,8 +146,8 @@ def register_error_handlers(app: FastAPI) -> None:
             headers=exc.headers,
         )
 
-    @app.exception_handler(DataError)
-    async def _data_error(_: Request, exc: DataError) -> JSONResponse:
+    @app.exception_handler(IntegrityError)
+    async def _integrity_error(_: Request, exc: IntegrityError) -> JSONResponse:
         """数据库字段超范围（例如金额溢出 decimal(10,2)）转成 400。
 
         这里只回业务文案，不回 SQL 细节，避免把表结构暴露给调用方。
@@ -154,20 +155,21 @@ def register_error_handlers(app: FastAPI) -> None:
         logger.warning("数据库字段超范围：%s", exc)
         body = ErrorResponse(
             code="DATA_OUT_OF_RANGE",
-            message="数据超出允许范围，请检查金额或时间",
+            message="数据不符合约束，请检查金额、时间或类别",
         )
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
             content=body.model_dump(),
         )
 
-    @app.exception_handler(MySQLError)
-    async def _db_error(_: Request, exc: MySQLError) -> JSONResponse:
+    @app.exception_handler(SQLiteError)
+    async def _db_error(_: Request, exc: SQLiteError) -> JSONResponse:
         """其余数据库错误统一 503，调用方可以按 code 提示稍后重试。"""
+        locked = "database is locked" in str(exc).lower()
         logger.error("数据库操作失败：%s", exc)
         body = ErrorResponse(
-            code="DATABASE_UNAVAILABLE",
-            message="数据库暂不可用，请稍后重试",
+            code="DATABASE_BUSY" if locked else "DATABASE_UNAVAILABLE",
+            message="数据库正被写入，请稍后重试" if locked else "数据库暂不可用，请稍后重试",
         )
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

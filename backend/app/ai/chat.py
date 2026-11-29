@@ -10,7 +10,7 @@
 import logging
 from dataclasses import dataclass, field
 
-from pymysql.connections import Connection
+from app.core.database import Connection
 
 from app import operations
 from app.ai import agent as ai_agent

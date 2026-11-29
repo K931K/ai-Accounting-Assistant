@@ -8,7 +8,7 @@
 import re
 from datetime import UTC, date, datetime, time, timedelta
 
-from pymysql.connections import Connection
+from app.core.database import Connection
 
 from app import operations
 from app.models import Category
