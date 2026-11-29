@@ -179,8 +179,8 @@ python -m venv .venv
    APP_SECRET=生成的随机字符串
    ```
 
-2. 启动后端后，用下面的设置接口保存 API Key（DeepSeek 密钥），保存后立即生效，不需要重启。
-   前端设置区接入后填同一组值即可。
+2. 启动后端后，打开 `http://127.0.0.1:8000/settings`，在后端自带的配置页里填 API Key，保存后立即生效，不需要重启。
+   这一页只调用下面的设置接口，前端队友之后会在 Streamlit 里做正式设置页。
 
    ```http
    PUT /settings/ai
@@ -193,6 +193,7 @@ python -m venv .venv
 
 3. 相关接口：
 
+   - `GET /settings`：后端自带的配置页（填写入口），页面里调用下面三个接口；
    - `GET /settings/ai`：查看当前配置，只返回掩码（例如 `sk-…4f2a`），不回显明文密钥；
    - `POST /settings/ai/test`：用当前密钥或请求体里的临时密钥发一次最小请求，返回是否成功、耗时与错误原因；
    - `DELETE /settings/ai`：删除数据库里的配置，回落到 `.env` 的 `AI_API_KEY`。
