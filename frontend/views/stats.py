@@ -337,7 +337,7 @@ def render_stats_page() -> None:
         st.altair_chart(
             (donut + ring_labels).properties(height=420), width="stretch"
         )
-        st.caption("占比小于 4% 的类别不标文字，鼠标悬停可看具体金额。")
+        st.caption("占比小于 7% 的类别不标文字，鼠标悬停可看具体金额。")
 
         # 分类明细列表：图标 + 名称 + 进度条 + 金额（记账本风格）
         st.markdown("##### 分类明细")
@@ -486,8 +486,7 @@ def render_stats_page() -> None:
                     alt.Tooltip("全月:N", title="月份"),
                     alt.Tooltip("金额:Q", format=",.2f"),
                 ],
-            ),
-            width="stretch",
+            )
         )
         labels = (
             alt.Chart(trend_frame)

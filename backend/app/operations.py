@@ -15,6 +15,14 @@ if TYPE_CHECKING:
     from app.schemas import TransactionDraft
 
 
+class DraftNotFound(LookupError):
+    """请求带了 draft_id，但草稿不存在或已被另一次请求消费。
+
+    路由据此返回 400 DRAFT_NOT_FOUND：草稿只能被消费一次，
+    否则双击保存或客户端重试会把同一笔账记两遍。
+    """
+
+
 def _row_to_transaction(row: dict) -> TransactionRow:
     """把 transactions 的一行转成接口响应模型。"""
     return TransactionRow(
@@ -95,16 +103,21 @@ def create_transaction(
     """
     with closing(conn.cursor()) as cur:
         if draft_id:
-            # 只有请求带了 draft_id 才查草稿；查不到时按普通账目处理，不报错。
+            # 带了 draft_id 就必须消费到草稿：查不到说明已被另一请求用掉，
+            # 直接失败，避免同一份草稿落两笔账。
             cur.execute(
                 "SELECT source FROM transaction_drafts WHERE draft_id = ?",
                 (draft_id,),
             )
             draft = cur.fetchone()
-            if draft is not None:
-                # 请求显式传了 source 就优先用它，否则继承草稿的 source。
-                source = source or Source(draft["source"])
-                cur.execute("DELETE FROM transaction_drafts WHERE draft_id = ?", (draft_id,))
+            if draft is None:
+                raise DraftNotFound(draft_id)
+            # 请求显式传了 source 就优先用它，否则继承草稿的 source。
+            source = source or Source(draft["source"])
+            cur.execute("DELETE FROM transaction_drafts WHERE draft_id = ?", (draft_id,))
+            if cur.rowcount != 1:
+                # 并发下被另一个请求抢先删除，这里也必须整体失败。
+                raise DraftNotFound(draft_id)
 
         cur.execute(
             "INSERT INTO transactions "
@@ -376,25 +389,14 @@ def upsert_budget(
     """
     with closing(conn.cursor()) as cur:
         cur.execute(
-            "SELECT id FROM budgets WHERE period = ? AND category = ?",
-            (month, category),
+            "INSERT INTO budgets (period, category, amount) VALUES (?, ?, ?) "
+            "ON CONFLICT(period, category) DO UPDATE SET amount = excluded.amount",
+            (month, category, _to_amount(amount_cents)),
         )
-        existing = cur.fetchone()
-        if existing is None:
-            cur.execute(
-                "INSERT INTO budgets (period, category, amount) VALUES (?, ?, ?)",
-                (month, category, _to_amount(amount_cents)),
-            )
-            budget_id = cur.lastrowid
-        else:
-            budget_id = existing["id"]
-            cur.execute(
-                "UPDATE budgets SET amount = ? WHERE id = ?",
-                (_to_amount(amount_cents), budget_id),
-            )
         cur.execute(
-            "SELECT id, period, category, amount, threshold FROM budgets WHERE id = ?",
-            (budget_id,),
+            "SELECT id, period, category, amount, threshold FROM budgets "
+            "WHERE period = ? AND category = ?",
+            (month, category),
         )
         row = cur.fetchone()
     conn.commit()

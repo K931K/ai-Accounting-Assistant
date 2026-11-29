@@ -53,8 +53,16 @@ def apply_draft(draft: dict) -> None:
     occurred = to_local(draft.get("occurred_at"))
     total = to_yuan(draft.get("amount_cents"))
     raw_text = (draft.get("raw_text") or "").strip()
-    # 识别到「AA / 平摊」时默认按 2 人分摊，金额先算成人均
-    split = 2 if _AA_PATTERN.search(raw_text) else 1
+    # 后端提示词约定：说「AA / 平分」且给了总价时 amount 已经是人均金额；
+    # 规则兜底不分摊，返回的仍是总额。所以只有 rule 引擎在这里补一次分摊。
+    split = 2 if (draft.get("engine") == "rule" and _AA_PATTERN.search(raw_text)) else 1
+
+    # 超过单笔上限的钱会被 number_input 静默清零，先截断并提示，别让识别结果凭空消失。
+    if total > MAX_AMOUNT_YUAN:
+        st.warning(
+            f"识别金额超过单笔上限 ¥{MAX_AMOUNT_YUAN:,.2f}，已按上限填充，请手动核对。"
+        )
+        total = MAX_AMOUNT_YUAN
 
     st.session_state["draft"] = draft
     st.session_state["draft_datetime"] = occurred
@@ -65,9 +73,13 @@ def apply_draft(draft: dict) -> None:
     # 备注上限 200 字：一句话记账的原文就是一句备注，可以直接预填；
     # 小票 OCR 原文可能上千字，超过上限就不塞进备注，改在预览区以原文形式展示。
     st.session_state[keys["form_note"]] = raw_text if len(raw_text) <= 200 else ""
-    st.session_state[keys["form_date"]] = (
-        occurred.date() if occurred else date.today()
-    )
+    # date_input 的 max_value 是今天，越界的 session 值会让控件直接抛异常；
+    # 识别结果晚于今天时按今天填充，并提示用户核对。
+    draft_date = occurred.date() if occurred else date.today()
+    if draft_date > date.today():
+        st.warning("识别出的消费日期晚于今天，已按今天填充，请核对。")
+        draft_date = date.today()
+    st.session_state[keys["form_date"]] = draft_date
     category = draft.get("category")
     st.session_state[keys["form_category"]] = (
         category if category in CATEGORIES else DEFAULT_CATEGORY

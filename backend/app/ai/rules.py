@@ -124,22 +124,36 @@ def date_range_from_text(text: str, now: datetime) -> tuple[datetime | None, dat
     # 绝对年月要排在整年前面：「2017年3月」两者都命中，取更具体的年月。
     year_month = _YEAR_MONTH.search(text)
     if year_month and 1 <= int(year_month.group(2)) <= 12:
-        start = local_now.replace(
-            year=int(year_month.group(1)),
-            month=int(year_month.group(2)),
-            day=1,
-            hour=0,
-            minute=0,
-            second=0,
-            microsecond=0,
-        )
-        next_month = (start + timedelta(days=32)).replace(day=1)
+        # 年份来自用户原文，0000 / 9999 会让 replace 或 timedelta 抛错；
+        # 解析不出来就当没认出时间，返回 (None, None) 交给上层提示。
+        try:
+            start = local_now.replace(
+                year=int(year_month.group(1)),
+                month=int(year_month.group(2)),
+                day=1,
+                hour=0,
+                minute=0,
+                second=0,
+                microsecond=0,
+            )
+            next_month = (start + timedelta(days=32)).replace(day=1)
+        except (ValueError, OverflowError):
+            return None, None
         return start, next_month - timedelta(microseconds=1)
     year = _YEAR.search(text)
     if year:
-        start = local_now.replace(
-            year=int(year.group(1)), month=1, day=1, hour=0, minute=0, second=0, microsecond=0
-        )
+        try:
+            start = local_now.replace(
+                year=int(year.group(1)),
+                month=1,
+                day=1,
+                hour=0,
+                minute=0,
+                second=0,
+                microsecond=0,
+            )
+        except (ValueError, OverflowError):
+            return None, None
         return start, start.replace(
             month=12, day=31, hour=23, minute=59, second=59, microsecond=999999
         )

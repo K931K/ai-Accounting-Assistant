@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Path, Query, status
 
 from app import operations
 from app.ai import text_extract
@@ -202,20 +202,28 @@ def create_transaction(payload: CreateTransactionRequest, conn: ConnDep) -> Tran
     调用关系:
         operations.create_transaction() 会按 payload.draft_id 查草稿：
         - 找到草稿：优先使用请求的 source，否则用草稿的 source，并删除草稿；
-        - 未找到或未传：source 为空时记为 manual。
+        - 传了 draft_id 但草稿不存在（已被消费）：返回 400 DRAFT_NOT_FOUND；
+        - 不传 draft_id：source 为空时记为 manual。
         草稿删除与账目插入在同一次 commit 中完成。
     """
     # 字段原样交给 store；来源推断、草稿消费和事务提交都在 store 内完成。
-    return operations.create_transaction(
-        conn,
-        amount_cents=payload.amount_cents,
-        merchant=payload.merchant,
-        occurred_at=payload.occurred_at,
-        category=payload.category,
-        source=payload.source,
-        note=payload.note,
-        draft_id=payload.draft_id,
-    )
+    try:
+        return operations.create_transaction(
+            conn,
+            amount_cents=payload.amount_cents,
+            merchant=payload.merchant,
+            occurred_at=payload.occurred_at,
+            category=payload.category,
+            source=payload.source,
+            note=payload.note,
+            draft_id=payload.draft_id,
+        )
+    except operations.DraftNotFound as exc:
+        raise ApiError(
+            code="DRAFT_NOT_FOUND",
+            message="草稿不存在或已被使用，请重新识别后再保存",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        ) from exc
 
 
 @transactions_router.delete(
@@ -225,7 +233,10 @@ def create_transaction(payload: CreateTransactionRequest, conn: ConnDep) -> Tran
     description="按 id 删除账目，成功返回 204 且没有响应体；id 不存在时返回 404。",
     responses={404: {"model": ErrorResponse, "description": "账目不存在"}},
 )
-def delete_transaction(transaction_id: int, conn: ConnDep) -> None:
+def delete_transaction(
+    transaction_id: Annotated[int, Path(description="账目 id", ge=1, le=2**63 - 1)],
+    conn: ConnDep,
+) -> None:
     """删除 transactions 中的一条记录。
 
     参数:

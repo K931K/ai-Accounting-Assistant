@@ -295,7 +295,7 @@ class CategoryStatsResponse(BaseModel):
 
 
 # 月份只接受 YYYY-MM，避免把任意字符串写进 budgets.month。
-_MONTH_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+_MONTH_PATTERN = re.compile(r"^[12]\d{3}-(0[1-9]|1[0-2])$")
 
 
 class BudgetUpsertRequest(BaseModel):

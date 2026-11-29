@@ -25,9 +25,6 @@ RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" \
 # 数据目录：SQLite 文件写在这里，配合 -v 挂载不会随容器删除丢数据。
 RUN mkdir -p /app/data
 
-# 数据目录：SQLite 文件写在这里，配合 -v 挂载不会随容器删除丢数据。
-RUN mkdir -p /app/data
-
 COPY app ./app
 # 建表脚本在运行时读取，必须一起进镜像。
 COPY schema_sqlite.sql .
