@@ -138,6 +138,7 @@ def render_delete_transaction(items: list[dict]) -> None:
             st.error(f"删除失败：{exc.message}")
         else:
             st.session_state.pop("pending_delete_id", None)
+            st.cache_data.clear()
             flash("账单已删除。")
             st.rerun()
     if col_no.button("取消", key="delete_cancel"):
@@ -328,16 +329,9 @@ def render_stats_page() -> None:
                 ],
             )
         )
-        # 占比过小的类别不标文字，避免标签重叠
-        ring_labels = (
-            alt.Chart(frame[frame["占比"] >= 0.07])
-            .mark_text(radius=170, fontSize=11, color="#4B5563")
-            .encode(theta=alt.Theta("金额:Q"), text=alt.Text("标签:N"))
-        )
-        st.altair_chart(
-            (donut + ring_labels).properties(height=420), width="stretch"
-        )
-        st.caption("占比小于 7% 的类别不标文字，鼠标悬停可看具体金额。")
+        # 不在环上直接标文字：两个大扇区容易重叠，占比统一放在下方分类明细里
+        st.altair_chart(donut.properties(height=420), width="stretch")
+        st.caption("鼠标悬停可看金额与占比，完整占比见下方分类明细。")
 
         # 分类明细列表：图标 + 名称 + 进度条 + 金额（记账本风格）
         st.markdown("##### 分类明细")
