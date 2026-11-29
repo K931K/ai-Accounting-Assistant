@@ -12,7 +12,7 @@
           "记账"
         ],
         "summary": "一句话记账：解析消费信息",
-        "description": "将自然语言转换为结构化记账信息。\n\nengine 为 llm 表示大模型解析，rule 表示模型不可用时的规则兜底。amount_cents 可能为 null，表示未解析出金额，补齐后调用 POST /transactions 保存。",
+        "description": "将自然语言转换为结构化记账信息。\n\nengine 为 llm 表示大模型解析，rule 表示模型不可用时的规则兜底。amount_cents 可能为 null，表示未解析出金额，补齐后调用 POST /transactions 保存。\n\nwarnings 里是识别过程中的提示：金额越界、类别不在枚举内、这句话其实是收入或还款等，前端应展示给用户。",
         "operationId": "parse_text_transactions_parse_post",
         "requestBody": {
           "content": {
@@ -35,13 +35,14 @@
                 "example": {
                   "draft_id": "6f1c9b2e8a4d4c1f9b7e5a3d2c1b0a9e",
                   "source": "text",
-                  "amount_cents": 2500,
-                  "merchant": "食堂",
-                  "occurred_at": "2026-11-11T04:30:00Z",
+                  "amount_cents": 1250,
+                  "merchant": "沙县小吃",
+                  "occurred_at": "2026-11-27T04:00:00Z",
                   "category": "餐饮",
-                  "confidence": 0.92,
+                  "confidence": 0.9,
                   "missing_fields": [],
-                  "raw_text": "午饭 25，和同事 AA",
+                  "raw_text": "昨天在沙县小吃吃了 25，和同事 AA",
+                  "warnings": [],
                   "engine": "llm"
                 }
               }
@@ -49,16 +50,6 @@
           },
           "422": {
             "description": "请求参数不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "识别出的金额超出可记录范围",
             "content": {
               "application/json": {
                 "schema": {
@@ -417,7 +408,7 @@
             }
           },
           "400": {
-            "description": "文件为空或识别出的金额超出范围",
+            "description": "文件为空",
             "content": {
               "application/json": {
                 "schema": {
@@ -682,7 +673,7 @@
           "智能助手"
         ],
         "summary": "与助手多轮对话",
-        "description": "处理一条用户消息并写入会话历史。\n\n参数:\n    payload: session_id 可为空；为空时新建会话。\n    conn: 请求级连接。\n\n返回:\n    ChatResponse：回复文本、生成方式与会话标识；下一轮把 session_id 带回来即可。",
+        "description": "处理一条用户消息并写入会话历史。\n\n参数:\n    payload: session_id 可为空；为空时新建会话。\n    conn: 请求级连接。\n\n返回:\n    ChatResponse：回复文本、生成方式、本轮工具调用记录与会话标识；\n    下一轮把 session_id 带回来即可。",
         "operationId": "chat_agent_chat_post",
         "requestBody": {
           "content": {
@@ -767,6 +758,375 @@
         }
       }
     },
+    "/analytics/import": {
+      "post": {
+        "tags": [
+          "分析"
+        ],
+        "summary": "导入 CSV 账单",
+        "description": "上传 CSV 导入账目。列名兼容 amount/merchant/category/occurred_at 与中文别名（金额/商户/类别/时间），编码先按 UTF-8（含 BOM）读取，失败回退 GBK。\n\n金额按「分」入库，支持 25、25.5、¥25、1,234.5 等写法；时间支持 2026-10-12 12:30、ISO 8601 与纯日期，无时区按 +08:00 解释，晚于今天的行拒绝导入；类别必须是 7 个固定中文值之一。\n\n校验失败的行不写库，失败原因见 errors；成功的行逐笔写入 transactions，来源记为 manual，备注记为「CSV导入」。",
+        "operationId": "import_csv_analytics_import_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_import_csv_analytics_import_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求参数不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analytics/trend": {
+      "get": {
+        "tags": [
+          "分析"
+        ],
+        "summary": "月度支出趋势",
+        "description": "返回最近 N 个自然月的支出合计、笔数、环比与 3 个月移动平均。\n\n月份按 +08:00 划分，items 从最早到本月连续排列，没有账目的月份补 0；mom_ratio 首月为 null，上月为 0 时也为 null；moving_avg_cents 为整数分。",
+        "operationId": "expense_trend_analytics_trend_get",
+        "parameters": [
+          {
+            "name": "months",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 24,
+              "minimum": 1,
+              "description": "统计最近几个自然月，1~24",
+              "default": 6,
+              "title": "Months"
+            },
+            "description": "统计最近几个自然月，1~24"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求参数不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analytics/export": {
+      "get": {
+        "tags": [
+          "分析"
+        ],
+        "summary": "导出账单 CSV",
+        "description": "按 from / to 时间范围与 category 类别导出账目，返回 text/csv 附件。\n\n文件为 UTF-8 BOM 编码，Excel 直接打开不乱码；列为 id, amount_cents, amount_yuan, merchant, category, occurred_at, source, note，occurred_at 为 UTC 的 ISO 8601 时间。最多导出 10000 条，响应头 X-Total-Count 是筛选命中的总条数。",
+        "operationId": "export_csv_analytics_export_get",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "起始时间（含），ISO 8601 带时区",
+              "title": "From"
+            },
+            "description": "起始时间（含），ISO 8601 带时区"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "结束时间（含），ISO 8601 带时区",
+              "title": "To"
+            },
+            "description": "结束时间（含），ISO 8601 带时区"
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Category"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按类别筛选；不传表示全部类别",
+              "title": "Category"
+            },
+            "description": "按类别筛选；不传表示全部类别"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "请求参数不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/settings/ai": {
+      "get": {
+        "tags": [
+          "设置"
+        ],
+        "summary": "读取模型配置",
+        "description": "返回当前生效的模型地址、模型名、密钥掩码与配置来源，不回显明文密钥。",
+        "operationId": "get_ai_settings_settings_ai_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSettingsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "密钥格式不合法或服务端缺少 APP_SECRET",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求参数不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "设置"
+        ],
+        "summary": "保存模型配置",
+        "description": "校验后把密钥加密写入数据库，返回与 GET 相同的结构。不传 base_url / model 时沿用当前生效值。",
+        "operationId": "put_ai_settings_settings_ai_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSettingsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "密钥格式不合法或服务端缺少 APP_SECRET",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求参数不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "设置"
+        ],
+        "summary": "清空模型配置",
+        "description": "删除数据库里保存的配置，密钥回落环境变量 AI_API_KEY；返回清空后的生效配置。",
+        "operationId": "delete_ai_settings_settings_ai_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSettingsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "密钥格式不合法或服务端缺少 APP_SECRET",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求参数不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/settings/ai/test": {
+      "post": {
+        "tags": [
+          "设置"
+        ],
+        "summary": "测试模型连通性",
+        "description": "用传入的密钥或当前生效的密钥发一次最小 /chat/completions 请求。请求失败只返回 ok=false 与错误信息，不抛 5xx。",
+        "operationId": "test_ai_settings_settings_ai_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/_TestRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSettingsTestResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "密钥格式不合法或服务端缺少 APP_SECRET",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求参数不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "tags": [
@@ -840,6 +1200,161 @@
   },
   "components": {
     "schemas": {
+      "AiSettingsOut": {
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "title": "Configured",
+            "description": "是否已有可用密钥（数据库或环境变量）"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider",
+            "description": "模型接入方式，当前固定为 openai（OpenAI 兼容接口）"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "description": "当前生效的模型名"
+          },
+          "base_url": {
+            "type": "string",
+            "title": "Base Url",
+            "description": "当前生效的 OpenAI 兼容地址"
+          },
+          "key_masked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Masked",
+            "description": "密钥掩码，只显示前 3 位与后 4 位（例如 sk-…4f2a）；没有任何密钥时为 null"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "数据库配置的最后保存时间，UTC；来源为环境变量时为 null"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "配置来源：db=数据库，env=环境变量，none=未配置"
+          }
+        },
+        "type": "object",
+        "required": [
+          "configured",
+          "provider",
+          "model",
+          "base_url",
+          "source"
+        ],
+        "title": "AiSettingsOut",
+        "description": "GET /settings/ai 的响应：当前生效的模型配置。\n\n来自数据库（页面保存）或 backend/.env，两者都没有密钥时 configured 为 false、source 为 none。\n永远不返回明文密钥，只有掩码。"
+      },
+      "AiSettingsTestResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "description": "模型服务是否返回成功"
+          },
+          "latency_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "description": "本次请求耗时，毫秒"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "description": "本次测试使用的模型名"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "失败原因，可直接展示；成功时为 null"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "latency_ms",
+          "model"
+        ],
+        "title": "AiSettingsTestResult",
+        "description": "POST /settings/ai/test 的响应：一次最小模型调用的结果。\n\n失败不抛 5xx，只用 ok=false + error 说明原因，前端可直接展示。"
+      },
+      "AiSettingsUpdate": {
+        "properties": {
+          "api_key": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Api Key",
+            "description": "模型密钥，去首尾空白后长度至少 8 位，且不能包含空白字符",
+            "examples": [
+              "sk-xxxxxxxxxxxxxxxxxxxxxxxx"
+            ]
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url",
+            "description": "OpenAI 兼容地址；不传沿用当前值，传了必须以 http:// 或 https:// 开头",
+            "examples": [
+              "https://api.deepseek.com/v1"
+            ]
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model",
+            "description": "模型名；不传沿用当前值",
+            "examples": [
+              "deepseek-flash"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "api_key"
+        ],
+        "title": "AiSettingsUpdate",
+        "description": "PUT /settings/ai 的请求体。\n\napi_key 必填；base_url 与 model 不传时沿用当前生效值。"
+      },
       "AiStatusResponse": {
         "properties": {
           "configured": {
@@ -850,7 +1365,7 @@
           "provider": {
             "type": "string",
             "title": "Provider",
-            "description": "openai=兼容接口，dify=工作流"
+            "description": "模型接入方式，当前固定为 openai（OpenAI 兼容接口）"
           },
           "model": {
             "type": "string",
@@ -892,6 +1407,21 @@
         ],
         "title": "AiStatusResponse",
         "description": "GET /ai/status 的响应，用于前端和排障时确认模型是否已接上。"
+      },
+      "Body_import_csv_analytics_import_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "CSV 文件，UTF-8 或 GBK 编码"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_import_csv_analytics_import_post"
       },
       "Body_parse_receipt_receipts_parse_post": {
         "properties": {
@@ -1181,6 +1711,33 @@
         "title": "CategoryStatsResponse",
         "description": "分类统计接口的完整响应。\n\ndate_from / date_to 是经过 UTC 转换后的查询边界；\ntotal_cents 是范围内总支出；items 已按 total_cents 降序排列。"
       },
+      "ChatAction": {
+        "properties": {
+          "tool": {
+            "type": "string",
+            "title": "Tool",
+            "description": "工具名，例如 query_transactions"
+          },
+          "arguments": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Arguments",
+            "description": "工具参数，服务端已二次校验"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "description": "人类可读的查询摘要，数字来自 SQL"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tool",
+          "summary"
+        ],
+        "title": "ChatAction",
+        "description": "一轮对话里实际执行的一次查账工具调用。"
+      },
       "ChatMessage": {
         "properties": {
           "role": {
@@ -1256,7 +1813,7 @@
               }
             ],
             "title": "Conversation Id",
-            "description": "Dify 会话 id；兼容接口多轮与本地兜底时为空"
+            "description": "预留给外部会话平台的会话 id，当前恒为 null"
           },
           "reply": {
             "type": "string",
@@ -1266,7 +1823,15 @@
           "engine": {
             "type": "string",
             "title": "Engine",
-            "description": "dify=Dify 对话应用，llm=兼容接口按历史生成，local=本地兜底"
+            "description": "llm=兼容接口按历史生成，local=本地兜底"
+          },
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/ChatAction"
+            },
+            "type": "array",
+            "title": "Actions",
+            "description": "本轮实际执行的查账工具记录；本地兜底时为空"
           }
         },
         "type": "object",
@@ -1400,11 +1965,67 @@
         "title": "HealthResponse",
         "description": "GET /health 的响应。\n\nstatus 固定为 ok；version 来自 FastAPI 应用的 version 字段。"
       },
+      "ImportErrorItem": {
+        "properties": {
+          "row": {
+            "type": "integer",
+            "title": "Row",
+            "description": "数据行号，从 1 开始，不含表头"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "失败原因，可直接展示"
+          }
+        },
+        "type": "object",
+        "required": [
+          "row",
+          "reason"
+        ],
+        "title": "ImportErrorItem",
+        "description": "一条导入失败记录。"
+      },
+      "ImportResult": {
+        "properties": {
+          "imported": {
+            "type": "integer",
+            "title": "Imported",
+            "description": "成功入库的数据行数"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed",
+            "description": "校验失败的数据行数，不写库"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "CSV 数据行总数，不含表头"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ImportErrorItem"
+            },
+            "type": "array",
+            "title": "Errors",
+            "description": "失败原因，最多 20 条"
+          }
+        },
+        "type": "object",
+        "required": [
+          "imported",
+          "failed",
+          "total"
+        ],
+        "title": "ImportResult",
+        "description": "POST /analytics/import 的响应。\n\nimported + failed = total；errors 最多 20 条，\n失败行数超过 20 时只返回前 20 条原因，failed 仍为真实失败总数。"
+      },
       "ParseTextRequest": {
         "properties": {
           "text": {
             "type": "string",
-            "maxLength": 200,
+            "maxLength": 500,
             "minLength": 1,
             "title": "Text",
             "description": "用户输入的自然语言文本",
@@ -1418,7 +2039,7 @@
           "text"
         ],
         "title": "ParseTextRequest",
-        "description": "POST /transactions/parse 的请求体。\n\ntext 由路由函数 parse_text() 读取；长度 1~200，去首尾空格后不能为空。"
+        "description": "POST /transactions/parse 的请求体。\n\ntext 由路由函数 parse_text() 读取；长度 1~500，去首尾空格后不能为空。\n上限放宽到 500 是为了容纳「早饭 10，午饭 20，打车 15」这类多笔描述。"
       },
       "QueryAnswer": {
         "properties": {
@@ -1619,7 +2240,7 @@
               }
             ],
             "title": "Conversation Id",
-            "description": "Dify 会话 id"
+            "description": "预留给外部会话平台的会话 id，当前恒为 null"
           },
           "messages": {
             "items": {
@@ -1798,6 +2419,14 @@
             "title": "Raw Text",
             "description": "原始文本"
           },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "字段级与整句级提示，例如「金额超出范围」「看起来是收入」"
+          },
           "engine": {
             "type": "string",
             "title": "Engine",
@@ -1836,6 +2465,101 @@
         ],
         "title": "TransactionList",
         "description": "分页查询结果，对应 GET /transactions 的响应。\n\nitems 是当前页账目；total 是符合筛选条件的总条数，用于计算总页数。"
+      },
+      "TrendItem": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month",
+            "description": "月份，格式 YYYY-MM"
+          },
+          "total_cents": {
+            "type": "integer",
+            "title": "Total Cents",
+            "description": "当月支出合计，单位「分」"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "当月账目笔数"
+          },
+          "mom_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mom Ratio",
+            "description": "环比，(本月-上月)/上月，保留 4 位小数；首月或上月为 0 时为 null"
+          },
+          "moving_avg_cents": {
+            "type": "integer",
+            "title": "Moving Avg Cents",
+            "description": "含当月的最近 3 个月移动平均，单位「分」"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "total_cents",
+          "count",
+          "moving_avg_cents"
+        ],
+        "title": "TrendItem",
+        "description": "月度趋势中的一个自然月。"
+      },
+      "TrendResult": {
+        "properties": {
+          "months": {
+            "type": "integer",
+            "title": "Months",
+            "description": "查询的月份数，与请求参数一致"
+          },
+          "total_cents": {
+            "type": "integer",
+            "title": "Total Cents",
+            "description": "items 各月支出合计，单位「分」"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TrendItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "从最早到本月，月份连续"
+          }
+        },
+        "type": "object",
+        "required": [
+          "months",
+          "total_cents",
+          "items"
+        ],
+        "title": "TrendResult",
+        "description": "GET /analytics/trend 的响应。"
+      },
+      "_TestRequest": {
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key",
+            "description": "临时测试的密钥；不传或为空时使用已保存/环境变量里的密钥"
+          }
+        },
+        "type": "object",
+        "title": "_TestRequest",
+        "description": "POST /settings/ai/test 的请求体。\n\napi_key 可选：传了就用它做一次临时测试（不保存），不传则用当前生效的密钥。"
       }
     }
   },
@@ -1854,11 +2578,19 @@
     },
     {
       "name": "智能助手",
-      "description": "多轮对话：由 Dify 或兼容接口维护上下文，本地兜底单轮解析"
+      "description": "多轮对话：后端带历史调用兼容接口，本地兜底单轮解析"
     },
     {
       "name": "统计",
       "description": "按类别汇总支出"
+    },
+    {
+      "name": "分析",
+      "description": "CSV 导入、月度趋势与导出"
+    },
+    {
+      "name": "设置",
+      "description": "AI 模型与 API Key 配置"
     },
     {
       "name": "预算",
