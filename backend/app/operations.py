@@ -3,7 +3,6 @@
 import json
 from contextlib import closing
 from datetime import UTC, datetime
-from decimal import Decimal
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -14,6 +13,15 @@ from app.utils import _from_db_datetime, _to_amount, _to_cents, _to_db_datetime
 
 if TYPE_CHECKING:
     from app.schemas import TransactionDraft
+
+
+class DraftNotFound(LookupError):
+    """请求带了 draft_id，但草稿不存在或已被另一次请求消费。
+
+    路由据此返回 400 DRAFT_NOT_FOUND：草稿只能被消费一次，
+    否则双击保存或客户端重试会把同一笔账记两遍。
+    """
+
 
 def _row_to_transaction(row: dict) -> TransactionRow:
     """把 transactions 的一行转成接口响应模型。"""
@@ -95,16 +103,21 @@ def create_transaction(
     """
     with closing(conn.cursor()) as cur:
         if draft_id:
-            # 只有请求带了 draft_id 才查草稿；查不到时按普通账目处理，不报错。
+            # 带了 draft_id 就必须消费到草稿：查不到说明已被另一请求用掉，
+            # 直接失败，避免同一份草稿落两笔账。
             cur.execute(
                 "SELECT source FROM transaction_drafts WHERE draft_id = ?",
                 (draft_id,),
             )
             draft = cur.fetchone()
-            if draft is not None:
-                # 请求显式传了 source 就优先用它，否则继承草稿的 source。
-                source = source or Source(draft["source"])
-                cur.execute("DELETE FROM transaction_drafts WHERE draft_id = ?", (draft_id,))
+            if draft is None:
+                raise DraftNotFound(draft_id)
+            # 请求显式传了 source 就优先用它，否则继承草稿的 source。
+            source = source or Source(draft["source"])
+            cur.execute("DELETE FROM transaction_drafts WHERE draft_id = ?", (draft_id,))
+            if cur.rowcount != 1:
+                # 并发下被另一个请求抢先删除，这里也必须整体失败。
+                raise DraftNotFound(draft_id)
 
         cur.execute(
             "INSERT INTO transactions "
@@ -146,32 +159,37 @@ def delete_transaction(conn: Connection, transaction_id: int) -> bool:
     return affected > 0
 
 
+# 商户模糊匹配显式声明反斜杠为转义符：SQLite 的 LIKE 没有默认转义字符，
+# 不写 ESCAPE 时关键词里的 % 与 _ 会被当成通配符。
+_LIKE_ESCAPE = " ESCAPE '\\'"
 
 
-def list_transactions(
-    conn: Connection,
+def _like_pattern(keyword: str) -> str:
+    """把商户关键词转成包含匹配的 LIKE 模式。
+
+    转义反斜杠、%、_ 三个特殊字符，保证关键词里的「%」「_」按字面匹配而不是通配。
+    """
+    escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def _transaction_where(
     *,
+    category: Category | None = None,
+    merchant_like: str | None = None,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
-    category: Category | None = None,
-    limit: int = 20,
-    offset: int = 0,
-) -> tuple[list[TransactionRow], int]:
-    """按时间和类别筛选 transactions，返回当前页与总数。
+) -> tuple[str, list[object]]:
+    """拼出 transactions 查询的 WHERE 子句与参数。
 
     参数:
-        date_from / date_to: 可选的时间边界，已转 UTC；闭区间。
         category: 可选类别。
-        limit / offset: 分页参数，由 TransactionQuery 限制 limit 1~100、offset >= 0。
+        merchant_like: 商户关键词，按包含匹配；空值表示不限。
+        date_from / date_to: 可选时间边界，已转 UTC；闭区间。
 
     返回:
-        (当前页 Transaction 列表, 符合筛选条件的总条数)。
-
-    SQL:
-        先 COUNT(*) 得到 total，再执行带排序和分页的 SELECT；
-        排序为 occurred_at DESC, id DESC，保证同一时间的账目分页稳定。
+        (SQL 片段, 参数列表)；没有条件时片段为空字符串。
     """
-    # conditions 收集非空条件，COUNT 和 SELECT 复用同一组。
     conditions: list[str] = []
     params: list[object] = []
     if date_from is not None:
@@ -183,7 +201,45 @@ def list_transactions(
     if category is not None:
         conditions.append("category = ?")
         params.append(category.value)
+    if merchant_like:
+        conditions.append(f"merchant LIKE ?{_LIKE_ESCAPE}")
+        params.append(_like_pattern(merchant_like))
     where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+    return where, params
+
+
+def list_transactions(
+    conn: Connection,
+    *,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    category: Category | None = None,
+    merchant_like: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
+) -> tuple[list[TransactionRow], int]:
+    """按时间、类别和商户筛选 transactions，返回当前页与总数。
+
+    参数:
+        date_from / date_to: 可选的时间边界，已转 UTC；闭区间。
+        category: 可选类别。
+        merchant_like: 可选商户关键词，按包含匹配；空值表示不限。
+        limit / offset: 分页参数，由 TransactionQuery 限制 limit 1~100、offset >= 0。
+
+    返回:
+        (当前页 Transaction 列表, 符合筛选条件的总条数)。
+
+    SQL:
+        先 COUNT(*) 得到 total，再执行带排序和分页的 SELECT；
+        排序为 occurred_at DESC, id DESC，保证同一时间的账目分页稳定。
+    """
+    # COUNT 和 SELECT 复用同一组 WHERE 条件与参数。
+    where, params = _transaction_where(
+        category=category,
+        merchant_like=merchant_like,
+        date_from=date_from,
+        date_to=date_to,
+    )
 
     with closing(conn.cursor()) as cur:
         cur.execute(f"SELECT COUNT(*) AS total FROM transactions{where}", params)
@@ -203,11 +259,13 @@ def category_totals(
     *,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
+    merchant_like: str | None = None,
 ) -> tuple[list[CategoryTotal], int]:
     """按 category 聚合 transactions，返回各类汇总和总支出。
 
     参数:
         date_from / date_to: 可选的时间边界，已转 UTC。
+        merchant_like: 可选商户关键词，按包含匹配；空值表示不限。
 
     返回:
         (CategoryTotal 列表, 总支出分)。列表按 total_cents 降序；
@@ -217,15 +275,11 @@ def category_totals(
         SELECT category, SUM(amount), COUNT(*)
         ... WHERE ... GROUP BY category
     """
-    conditions: list[str] = []
-    params: list[object] = []
-    if date_from is not None:
-        conditions.append("occurred_at >= ?")
-        params.append(_to_db_datetime(date_from))
-    if date_to is not None:
-        conditions.append("occurred_at <= ?")
-        params.append(_to_db_datetime(date_to))
-    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+    where, params = _transaction_where(
+        merchant_like=merchant_like,
+        date_from=date_from,
+        date_to=date_to,
+    )
 
     with closing(conn.cursor()) as cur:
         cur.execute(
@@ -235,7 +289,7 @@ def category_totals(
         )
         rows = cur.fetchall()
 
-    # 数据库返回 Decimal 金额和计数，这里统一转成「分」并按金额降序。
+    # 数据库返回浮点金额和计数，这里统一转成「分」并按金额降序。
     items = [
         CategoryTotal(
             category=Category(row["category"]),
@@ -246,6 +300,44 @@ def category_totals(
     ]
     items.sort(key=lambda item: item.total_cents, reverse=True)
     return items, sum(item.total_cents for item in items)
+
+
+def totals(
+    conn: Connection,
+    *,
+    category: Category | None = None,
+    merchant_like: str | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+) -> tuple[int, int]:
+    """按条件汇总 transactions，返回合计金额与笔数。
+
+    参数:
+        category: 可选类别。
+        merchant_like: 可选商户关键词，按包含匹配；空值表示不限。
+        date_from / date_to: 可选时间边界，已转 UTC；闭区间。
+
+    返回:
+        (合计金额「分」, 笔数)；没有命中时返回 (0, 0)。
+
+    SQL:
+        SELECT COALESCE(SUM(amount), 0), COUNT(*) FROM transactions WHERE ...
+        聚合在数据库内完成，调用方拿到的金额来自 SQL 而不是本地求和。
+    """
+    where, params = _transaction_where(
+        category=category,
+        merchant_like=merchant_like,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    with closing(conn.cursor()) as cur:
+        cur.execute(
+            f"SELECT COALESCE(SUM(amount), 0) AS total_amount, COUNT(*) AS count "
+            f"FROM transactions{where}",
+            params,
+        )
+        row = cur.fetchone()
+    return _to_cents(row["total_amount"]) or 0, int(row["count"])
 
 
 def _row_to_budget(row: dict) -> BudgetRow:
@@ -297,25 +389,14 @@ def upsert_budget(
     """
     with closing(conn.cursor()) as cur:
         cur.execute(
-            "SELECT id FROM budgets WHERE period = ? AND category = ?",
-            (month, category),
+            "INSERT INTO budgets (period, category, amount) VALUES (?, ?, ?) "
+            "ON CONFLICT(period, category) DO UPDATE SET amount = excluded.amount",
+            (month, category, _to_amount(amount_cents)),
         )
-        existing = cur.fetchone()
-        if existing is None:
-            cur.execute(
-                "INSERT INTO budgets (period, category, amount) VALUES (?, ?, ?)",
-                (month, category, _to_amount(amount_cents)),
-            )
-            budget_id = cur.lastrowid
-        else:
-            budget_id = existing["id"]
-            cur.execute(
-                "UPDATE budgets SET amount = ? WHERE id = ?",
-                (_to_amount(amount_cents), budget_id),
-            )
         cur.execute(
-            "SELECT id, period, category, amount, threshold FROM budgets WHERE id = ?",
-            (budget_id,),
+            "SELECT id, period, category, amount, threshold FROM budgets "
+            "WHERE period = ? AND category = ?",
+            (month, category),
         )
         row = cur.fetchone()
     conn.commit()
@@ -389,7 +470,10 @@ def get_or_create_chat_session(conn: Connection, session_id: str | None) -> Chat
 
 
 def set_chat_conversation_id(conn: Connection, session_id: str, conversation_id: str) -> None:
-    """保存 Dify 返回的 conversation_id，并刷新 updated_at。"""
+    """保存外部会话平台返回的 conversation_id，并刷新 updated_at。
+
+    当前只走兼容接口，没有调用方；保留是为了以后接外部会话平台时不用改表。
+    """
     now = _to_db_datetime(datetime.now(UTC))
     with closing(conn.cursor()) as cur:
         cur.execute(

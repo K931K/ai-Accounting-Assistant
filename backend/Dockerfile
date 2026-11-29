@@ -16,9 +16,11 @@ ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" \
     fastapi \
     "uvicorn[standard]" \
+    cryptography \
     python-dotenv \
     httpx \
-    python-multipart
+    python-multipart \
+    pandas
 
 # 数据目录：SQLite 文件写在这里，配合 -v 挂载不会随容器删除丢数据。
 RUN mkdir -p /app/data

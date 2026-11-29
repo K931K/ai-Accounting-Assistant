@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+# 带数据库密码的旧配置文件，任何地方都不该再进仓库
+backend.env
 
 # ===== Python =====
 __pycache__/
@@ -21,6 +23,8 @@ dist/
 # ===== 数据与产物 =====
 data/
 *.db
+*.db-wal
+*.db-shm
 *.sqlite3
 *.sqlite
 *.log

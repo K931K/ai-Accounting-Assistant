@@ -198,7 +198,7 @@ def render_stats_page() -> None:
                     label,
                     key=f"stats_cat_{name}",
                     type="primary" if name == selected else "secondary",
-                    use_container_width=True,
+                    width="stretch",
                 ):
                     st.session_state["stats_category"] = name
                     st.rerun()
@@ -337,7 +337,7 @@ def render_stats_page() -> None:
         st.altair_chart(
             (donut + ring_labels).properties(height=420), width="stretch"
         )
-        st.caption("占比小于 4% 的类别不标文字，鼠标悬停可看具体金额。")
+        st.caption("占比小于 7% 的类别不标文字，鼠标悬停可看具体金额。")
 
         # 分类明细列表：图标 + 名称 + 进度条 + 金额（记账本风格）
         st.markdown("##### 分类明细")
@@ -516,7 +516,7 @@ def render_stats_page() -> None:
             "全部",
             key="stats_clear_day",
             on_click=_clear_pick_day,
-            use_container_width=True,
+            width="stretch",
         )
 
     day_from, day_to = date_from, date_to

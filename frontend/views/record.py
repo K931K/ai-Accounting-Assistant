@@ -53,8 +53,16 @@ def apply_draft(draft: dict) -> None:
     occurred = to_local(draft.get("occurred_at"))
     total = to_yuan(draft.get("amount_cents"))
     raw_text = (draft.get("raw_text") or "").strip()
-    # 识别到「AA / 平摊」时默认按 2 人分摊，金额先算成人均
-    split = 2 if _AA_PATTERN.search(raw_text) else 1
+    # 后端提示词约定：说「AA / 平分」且给了总价时 amount 已经是人均金额；
+    # 规则兜底不分摊，返回的仍是总额。所以只有 rule 引擎在这里补一次分摊。
+    split = 2 if (draft.get("engine") == "rule" and _AA_PATTERN.search(raw_text)) else 1
+
+    # 超过单笔上限的钱会被 number_input 静默清零，先截断并提示，别让识别结果凭空消失。
+    if total > MAX_AMOUNT_YUAN:
+        st.warning(
+            f"识别金额超过单笔上限 ¥{MAX_AMOUNT_YUAN:,.2f}，已按上限填充，请手动核对。"
+        )
+        total = MAX_AMOUNT_YUAN
 
     st.session_state["draft"] = draft
     st.session_state["draft_datetime"] = occurred
@@ -65,9 +73,13 @@ def apply_draft(draft: dict) -> None:
     # 备注上限 200 字：一句话记账的原文就是一句备注，可以直接预填；
     # 小票 OCR 原文可能上千字，超过上限就不塞进备注，改在预览区以原文形式展示。
     st.session_state[keys["form_note"]] = raw_text if len(raw_text) <= 200 else ""
-    st.session_state[keys["form_date"]] = (
-        occurred.date() if occurred else date.today()
-    )
+    # date_input 的 max_value 是今天，越界的 session 值会让控件直接抛异常；
+    # 识别结果晚于今天时按今天填充，并提示用户核对。
+    draft_date = occurred.date() if occurred else date.today()
+    if draft_date > date.today():
+        st.warning("识别出的消费日期晚于今天，已按今天填充，请核对。")
+        draft_date = date.today()
+    st.session_state[keys["form_date"]] = draft_date
     category = draft.get("category")
     st.session_state[keys["form_category"]] = (
         category if category in CATEGORIES else DEFAULT_CATEGORY
@@ -121,16 +133,27 @@ def render_draft_preview(draft: dict) -> None:
     st.divider()
     st.subheader("📝 解析结果（可修改后保存）")
 
-    if engine == "none":
-        st.warning(
-            "后端未配置视觉模型（AI_VISION_MODEL / AI_VISION_API_KEY），图片识别暂不可用；"
-            "可以先手动填写下面的字段，或让管理员配置后重试。"
-        )
-    elif engine == "rule":
+    # 后端 /transactions/parse、/receipts/parse 的响应已有 warnings，本页此前只读
+    # missing_fields，用户看不到「收入未保存」「多笔只取第一笔」「金额越界」等提示，
+    # 故新增 warnings 逐条展示：最多 5 条，其余折成一句计数。
+    # 删除 engine == "none" 的 st.warning 分支：文案里的 AI_VISION_MODEL /
+    # AI_VISION_API_KEY 在 AI 分层重构后已废弃，原因改由后端 warnings 给出。
+    # stats.py 的 use_container_width 一并改为 width="stretch"，与文件内新写法一致。
+    if engine == "rule":
         st.caption("当前由规则解析（未配置大模型），识别结果可能有偏差，请核对。")
 
     if "amount_cents" in missing:
         st.warning("没有识别到金额，请手动填写；金额为 0 时不能保存。")
+
+    # 后端给的整句级与字段级提示：收入被忽略、多笔只取第一笔、金额越界、
+    # 视觉模型不可用等，逐条展示，免得用户只看到一张空表单却不知原因。
+    hints = [
+        str(item).strip() for item in (draft.get("warnings") or []) if str(item).strip()
+    ]
+    for message in hints[:5]:
+        st.warning(message)
+    if len(hints) > 5:
+        st.caption(f"另有 {len(hints) - 5} 条提示未展示。")
 
     # 原文超过备注上限时单独展开显示，保证小票识别出的文字不会丢。
     raw_text = (draft.get("raw_text") or "").strip()
@@ -187,7 +210,7 @@ def render_draft_preview(draft: dict) -> None:
                     f"{CATEGORY_ICONS.get(cat, '📦')} {cat}",
                     key=f"cat_{keys['form_money']}_{cat}",
                     type="primary" if cat == selected_category else "secondary",
-                    use_container_width=True,
+                    width="stretch",
                 ):
                     st.session_state[keys["form_category"]] = cat
                     st.rerun()
@@ -210,7 +233,7 @@ def render_draft_preview(draft: dict) -> None:
         )
     st.text_input("备注", key=keys["form_note"], max_chars=200)
 
-    submitted = st.button("💾 保存账单", type="primary", use_container_width=True)
+    submitted = st.button("💾 保存账单", type="primary", width="stretch")
 
     if not submitted:
         return

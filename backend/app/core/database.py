@@ -22,10 +22,12 @@ def create_conn() -> Connection:
     返回的 Connection 已配置：
         - row_factory：查询返回 dict，与旧 MySQL 层行为对齐；
         - timeout=15：写锁等待上限，防 "database is locked" 秒失败；
+        - check_same_thread=False：FastAPI 的同步依赖与接口函数可能落在不同线程，
+          连接在依赖里创建、在接口里使用，不做跨线程检查；
         - WAL 日志：读写并发友好；
         - foreign_keys 开启：SQLite 默认不开，外键约束必须显式打开。
     """
-    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn = sqlite3.connect(DB_PATH, timeout=15, check_same_thread=False)
     conn.row_factory = _dict_row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")

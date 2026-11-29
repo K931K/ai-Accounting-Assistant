@@ -72,7 +72,7 @@ def main() -> None:
     else:
         st.sidebar.error("后端未连接")
         st.sidebar.caption(f"请确认 {API_URL} 正在运行")
-    st.sidebar.caption(f"{APP_VERSION} · 数据保存在本地 MySQL")
+    st.sidebar.caption(f"{APP_VERSION} · 数据保存在本地 SQLite")
 
     show_flash()
     {

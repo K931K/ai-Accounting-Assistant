@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   currency TEXT DEFAULT 'CNY',  -- 货币类型，默认人民币
   merchant TEXT, -- 钱的流入地的名称，也就是商家的名称，沙县小吃之类的
   category TEXT, -- 所属分类名称（如：餐饮、网购）
-  occurred_at TEXT NOT NULL, -- 消费发生的时间，年月日时分秒YYYY-MM-DD HH:MM:SS，用户录入，方便AI对比真实录入时间知道你的录入习惯
+  occurred_at TEXT NOT NULL, -- 消费发生的时间，UTC，格式固定为 YYYY-MM-DD HH:MM:SS.ffffff（位数统一，字符串比较即时间比较）
   created_at TEXT DEFAULT CURRENT_TIMESTAMP,   -- 记录录入时间（系统自动填）
   source TEXT NOT NULL, -- 拿来追溯的，接收文本，小票和用户输入
   raw_input TEXT, -- 原始输入（用户原文）比如我今天在沙县吃了十块钱饺子
@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS transaction_drafts (
 
 
 -- 会话：智能助手的多轮上下文索引；
--- dify_conversation_id 为空表示该会话还没调用过 Dify 对话应用。
+-- dify_conversation_id 只为兼容历史数据保留，当前后端只走 OpenAI 兼容接口，恒为 NULL。
 CREATE TABLE IF NOT EXISTS chat_sessions (
   session_id TEXT PRIMARY KEY,
   dify_conversation_id TEXT,
@@ -80,3 +80,15 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 
 -- 索引外置
 CREATE INDEX IF NOT EXISTS ix_chat_messages_session ON chat_messages (session_id, id);
+
+
+-- AI 模型配置：单用户全局配置，全表只有 id=1 一行；
+-- key_ciphertext 是 APP_SECRET 派生密钥加密后的密文，key_masked 只存掩码，明文不落库。
+CREATE TABLE IF NOT EXISTS ai_settings (
+  id INTEGER PRIMARY KEY,
+  base_url TEXT,
+  model TEXT,
+  key_ciphertext TEXT,
+  key_masked TEXT,
+  updated_at TEXT
+);

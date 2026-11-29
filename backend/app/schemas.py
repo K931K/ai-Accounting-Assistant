@@ -42,13 +42,14 @@ class DateRangeQuery(BaseModel):
 class ParseTextRequest(BaseModel):
     """POST /transactions/parse 的请求体。
 
-    text 由路由函数 parse_text() 读取；长度 1~200，去首尾空格后不能为空。
+    text 由路由函数 parse_text() 读取；长度 1~500，去首尾空格后不能为空。
+    上限放宽到 500 是为了容纳「早饭 10，午饭 20，打车 15」这类多笔描述。
     """
 
     text: str = Field(
         ...,
         min_length=1,
-        max_length=200,
+        max_length=500,
         description="用户输入的自然语言文本",
         examples=["午饭 25，和同事 AA"],
     )
@@ -89,6 +90,10 @@ class TransactionDraft(BaseModel):
         description="未识别出的字段名列表",
     )
     raw_text: str | None = Field(None, description="原始文本")
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="字段级与整句级提示，例如「金额超出范围」「看起来是收入」",
+    )
     engine: str = Field(
         "rule",
         description="解析引擎：llm=大模型，rule=规则兜底，none=未识别（图片未配置视觉模型）",
@@ -290,7 +295,7 @@ class CategoryStatsResponse(BaseModel):
 
 
 # 月份只接受 YYYY-MM，避免把任意字符串写进 budgets.month。
-_MONTH_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+_MONTH_PATTERN = re.compile(r"^[12]\d{3}-(0[1-9]|1[0-2])$")
 
 
 class BudgetUpsertRequest(BaseModel):
@@ -374,7 +379,7 @@ class AiStatusResponse(BaseModel):
     """GET /ai/status 的响应，用于前端和排障时确认模型是否已接上。"""
 
     configured: bool = Field(..., description="是否配置了可用的模型密钥")
-    provider: str = Field(..., description="openai=兼容接口，dify=工作流")
+    provider: str = Field(..., description="模型接入方式，当前固定为 openai（OpenAI 兼容接口）")
     model: str = Field(..., description="文本模型名")
     vision_model: str = Field(..., description="视觉模型名；空串表示未启用图片识别")
     vision_configured: bool = Field(..., description="图片识别是否可用（模型名与密钥都齐全）")
@@ -396,16 +401,28 @@ class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000, description="用户消息")
 
 
+class ChatAction(BaseModel):
+    """一轮对话里实际执行的一次查账工具调用。"""
+
+    tool: str = Field(..., description="工具名，例如 query_transactions")
+    arguments: dict = Field(default_factory=dict, description="工具参数，服务端已二次校验")
+    summary: str = Field(..., description="人类可读的查询摘要，数字来自 SQL")
+
+
 class ChatResponse(BaseModel):
     """POST /agent/chat 的响应。"""
 
     session_id: str = Field(..., description="会话 id，下一轮原样带回")
     conversation_id: str | None = Field(
-        None, description="Dify 会话 id；兼容接口多轮与本地兜底时为空"
+        None, description="预留给外部会话平台的会话 id，当前恒为 null"
     )
     reply: str = Field(..., description="助手回复")
     engine: str = Field(
-        ..., description="dify=Dify 对话应用，llm=兼容接口按历史生成，local=本地兜底"
+        ..., description="llm=兼容接口按历史生成，local=本地兜底"
+    )
+    actions: list[ChatAction] = Field(
+        default_factory=list,
+        description="本轮实际执行的查账工具记录；本地兜底时为空",
     )
 
 
@@ -421,5 +438,65 @@ class SessionHistory(BaseModel):
     """GET /agent/sessions/{id} 的响应。"""
 
     session_id: str = Field(..., description="会话 id")
-    conversation_id: str | None = Field(None, description="Dify 会话 id")
+    conversation_id: str | None = Field(None, description="预留给外部会话平台的会话 id，当前恒为 null")
     messages: list[ChatMessage] = Field(..., description="按时间正序的消息列表")
+
+
+class AiSettingsOut(BaseModel):
+    """GET /settings/ai 的响应：当前生效的模型配置。
+
+    来自数据库（页面保存）或 backend/.env，两者都没有密钥时 configured 为 false、source 为 none。
+    永远不返回明文密钥，只有掩码。
+    """
+
+    configured: bool = Field(..., description="是否已有可用密钥（数据库或环境变量）")
+    provider: str = Field(..., description="模型接入方式，当前固定为 openai（OpenAI 兼容接口）")
+    model: str = Field(..., description="当前生效的模型名")
+    base_url: str = Field(..., description="当前生效的 OpenAI 兼容地址")
+    key_masked: str | None = Field(
+        None,
+        description="密钥掩码，只显示前 3 位与后 4 位（例如 sk-…4f2a）；没有任何密钥时为 null",
+    )
+    updated_at: datetime | None = Field(
+        None,
+        description="数据库配置的最后保存时间，UTC；来源为环境变量时为 null",
+    )
+    source: str = Field(..., description="配置来源：db=数据库，env=环境变量，none=未配置")
+
+
+class AiSettingsUpdate(BaseModel):
+    """PUT /settings/ai 的请求体。
+
+    api_key 必填；base_url 与 model 不传时沿用当前生效值。
+    """
+
+    api_key: str = Field(
+        ...,
+        max_length=200,
+        description="模型密钥，去首尾空白后长度至少 8 位，且不能包含空白字符",
+        examples=["sk-xxxxxxxxxxxxxxxxxxxxxxxx"],
+    )
+    base_url: str | None = Field(
+        None,
+        max_length=200,
+        description="OpenAI 兼容地址；不传沿用当前值，传了必须以 http:// 或 https:// 开头",
+        examples=["https://api.deepseek.com/v1"],
+    )
+    model: str | None = Field(
+        None,
+        max_length=100,
+        description="模型名；不传沿用当前值",
+        examples=["deepseek-flash"],
+    )
+
+
+class AiSettingsTestResult(BaseModel):
+    """POST /settings/ai/test 的响应：一次最小模型调用的结果。
+
+    失败不抛 5xx，只用 ok=false + error 说明原因，前端可直接展示。
+    """
+
+    ok: bool = Field(..., description="模型服务是否返回成功")
+    latency_ms: int = Field(..., ge=0, description="本次请求耗时，毫秒")
+    model: str = Field(..., description="本次测试使用的模型名")
+    error: str | None = Field(None, description="失败原因，可直接展示；成功时为 null")

@@ -24,10 +24,11 @@ _APP_TZ = timezone(timedelta(hours=8))
 # 返回列表时总预算行排最前，其余按 Category 声明顺序。
 _CATEGORY_ORDER = {category: index for index, category in enumerate(Category)}
 
-# 月份查询参数只接受 YYYY-MM，与 BudgetUpsertRequest 的校验保持一致。
+# 月份查询参数只接受 YYYY-MM，年份限定 1000-2999：
+# 0000 与 9999 会让下个月的 datetime 构造越界，必须在入参阶段拦下。
 _MONTH_QUERY = Query(
     ...,
-    pattern=r"^\d{4}-(0[1-9]|1[0-2])$",
+    pattern=r"^[12]\d{3}-(0[1-9]|1[0-2])$",
     description="月份，格式 YYYY-MM",
     examples=["2026-11"],
 )
@@ -149,7 +150,7 @@ def upsert_budget(payload: BudgetUpsertRequest, conn: ConnDep) -> BudgetItem:
     responses={404: {"description": "预算不存在"}},
 )
 def delete_budget(
-    budget_id: Annotated[int, PathParam(description="预算 id")],
+    budget_id: Annotated[int, PathParam(description="预算 id", ge=1, le=2**63 - 1)],
     conn: ConnDep,
 ) -> None:
     """删除一条预算；不存在时返回 404。"""

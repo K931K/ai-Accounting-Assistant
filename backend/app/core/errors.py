@@ -98,8 +98,8 @@ def register_error_handlers(app: FastAPI) -> None:
     - ApiError -> _api_error：使用异常实例自带的 code/message/status_code/detail；
     - RequestValidationError -> _validation_error：固定 422 + INVALID_REQUEST；
     - StarletteHTTPException -> _http_error：按 _HTTP_ERROR_CODES 映射 404/405 等；
-    - DataError -> _data_error：字段超范围转 400，兜住写库前的漏网数据；
-    - MySQLError -> _db_error：其余数据库错误统一 503，不把驱动堆栈吐给前端。
+    - IntegrityError -> _integrity_error：违反字段约束转 400，兜住写库前的漏网数据；
+    - sqlite3.Error -> _db_error：其余数据库错误统一 503，不把驱动堆栈吐给前端。
     """
 
     @app.exception_handler(ApiError)

@@ -24,6 +24,8 @@ def run_query(question: str) -> None:
     try:
         answer = api_post("/query/ask", json={"question": question.strip()})
     except ApiError as exc:
+        # 失败时清掉上一次的结果，否则页面会同时出现报错和旧答案。
+        st.session_state.pop("query_result", None)
         st.error(f"查询失败：{exc.message}")
         return
     st.session_state["query_result"] = answer

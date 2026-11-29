@@ -3,12 +3,12 @@
 from fastapi import APIRouter, File, UploadFile, status
 
 from app import operations
-from app.ai import tasks
+from app.ai import receipt_extract
 from app.api.dependencies import ConnDep
 from app.core.errors import VALIDATION_ERROR_RESPONSES, ApiError, ErrorResponse
 from app.models import Source
 from app.schemas import TransactionDraft
-from app.utils import MAX_AMOUNT_CENTS
+
 
 receipts_router = APIRouter(
     prefix="/receipts",
@@ -17,7 +17,7 @@ receipts_router = APIRouter(
     # 空文件或金额超限、超过 32MB、MIME 不在 _ALLOWED_TYPES；422 复用统一校验错误结构。
     responses={
         **VALIDATION_ERROR_RESPONSES,
-        400: {"model": ErrorResponse, "description": "文件为空或识别出的金额超出范围"},
+        400: {"model": ErrorResponse, "description": "文件为空"},
         413: {"model": ErrorResponse, "description": "图片超过 32MB"},
         415: {"model": ErrorResponse, "description": "不支持的图片格式"},
     },
@@ -100,16 +100,7 @@ def parse_receipt(
         raise ApiError(code="EMPTY_FILE", message="文件为空")
 
     # 视觉模型抽取；未配置视觉模型或调用失败时返回空结果，由前端提示用户手动补全。
-    recognition = tasks.recognize(content, file.content_type or "image/png")
-
-    # 与 /transactions/parse 一致：草稿金额也要落在 decimal(10,2) 范围内。
-    if recognition.amount_cents is not None and recognition.amount_cents > MAX_AMOUNT_CENTS:
-        raise ApiError(
-            code="AMOUNT_TOO_LARGE",
-            message="金额超出可记录范围（上限 99999999.99 元），请核对后重试",
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"max_cents": MAX_AMOUNT_CENTS},
-        )
+    recognition = receipt_extract.recognize(content, file.content_type or "image/png")
 
     draft = TransactionDraft(
         # draft_id 由 operations.new_draft_id() 生成，后续保存账目时回传。
@@ -132,6 +123,7 @@ def parse_receipt(
             if value is None
         ],
         raw_text=recognition.raw_text,
+        warnings=list(recognition.warnings),
         engine=recognition.engine,
     )
     # save_draft() 写入 transaction_drafts 并 commit，返回值直接作为响应。
