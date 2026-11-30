@@ -80,7 +80,7 @@ flowchart LR
 
 | 表 | 作用 | 关键字段 |
 |---|---|---|
-| `transactions` | 已确认的账目 | `amount`（元）、`merchant`、`category`、`occurred_at`、`source`、`note` |
+| `transactions` | 已确认的账目 | `amount`（元）、`merchant`、`category`、`occurred_at`、`direction`（expense / income）、`source`、`note` |
 | `transaction_drafts` | 解析出但未确认的草稿 | `draft_id`、各字段可空、`confidence`、`raw_text` |
 | `budgets` | 月度预算 | `period`(YYYY-MM)、`category`、`amount`、`threshold` |
 | `categories` | 类别与关键词 | `name`、`keywords`（规则兜底用） |
@@ -93,6 +93,7 @@ flowchart LR
 - **金额**：数据库用 `REAL` 存元，写库前按分四舍五入；接口层统一整数「分」，避免浮点误差在前后端之间传播。
 - **时间**：数据库存 UTC 文本，格式固定（含微秒），避免服务器时区变化导致数据漂移；展示与入参都用东八区，换算集中在一处。
 - **草稿单独建表**：解析结果先落 `transaction_drafts`，用户确认后才写 `transactions`。这样"识别错了"不会污染账本，也方便统计识别准确率。
+- **方向独立**：`direction` 区分支出与收入，收入类别（工资/奖金/理财/红包/退款/其他收入）与支出类别分开；预算只统计支出，避免收入抵消超支判断。
 - **预算唯一键**：`period + category` 唯一，`category` 为空表示整月总预算；重复设置覆盖原值而不是新增行。
 - **密钥加密**：页面保存的 API Key 用 `APP_SECRET` 派生密钥加密后存 `ai_settings`，接口只回掩码；`APP_SECRET` 更换后需要重新填写。
 
@@ -104,8 +105,8 @@ flowchart LR
 用户输入文本或上传图片
   → POST /transactions/parse 或 /receipts/parse
   → ai/text_extract.py、ai/receipt_extract.py 调模型抽取（失败降级规则）
-  → 返回草稿：金额、商户、类别、时间、missing_fields、engine
-  → 前端展示可编辑预览表单，未识别字段标 ⚠️
+  → 返回草稿：金额、商户、类别、时间、方向（支出 / 收入）、missing_fields、engine
+  → 前端展示可编辑预览表单，可切换「支出 / 入账」，未识别字段标 ⚠️
   → 用户确认后 POST /transactions 落库
 ```
 
@@ -167,6 +168,7 @@ GET /budgets?month=2026-11
 - **图片识别不可用**：模型调用失败时返回空草稿而不是报错，用户可手动补全。
 - **前端指标截断 / 图表可读性**：指标卡改为总额卡片，环形图去掉会重叠的扇区标签，占比统一放到分类明细。
 - **统计数据不刷新**：保存或删除后清理 Streamlit 缓存，避免趋势图滞后。
+- **收入支持**：账目带 `direction`，收入独立类别，解析、统计、趋势、导出与助手查账都按方向区分；预算只算支出。
 - **数据库迁移**：从 MySQL 迁到 SQLite，免装数据库服务；旧数据通过 `POST /analytics/import` 导入。
 - **密钥管理**：从只能改 `.env` 改为页面加密保存，支持连通性测试与一键清除。
 - **删除只删前端**：改为调用 `DELETE /transactions/{id}` 并加二次确认。
@@ -176,7 +178,6 @@ GET /budgets?month=2026-11
 | 事项 | 原因 | 后续计划 |
 |---|---|---|
 | Docker 一键编排 | 需要编排后端与前端两个容器、数据库文件挂卷，时间不足 | 提供 `docker-compose.yml` 与数据卷说明 |
-| 收入（入账）记录 | 需要给 `transactions` 增加方向字段并调整统计口径，优先级低于必做项 | 加 `direction`（expense/income）与收入类别 |
 | 批量删除与撤销 | 优先级低于核心链路 | 前端多选 + 软删除 |
 | 自动化测试 | 手工测试报告与 `check_ai.py` 自检 | 引入 pytest，覆盖四类接口 |
 | 分析前端页面 | 趋势与按条件导出目前只有接口 | 统计页旁增加「分析」页 |

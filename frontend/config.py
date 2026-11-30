@@ -42,4 +42,36 @@ CATEGORY_COLORS = [
 ]
 
 
+# ---------- 收入（入账） ----------
+# 后端 IncomeCategory 枚举：工资 / 奖金 / 理财 / 红包 / 退款 / 其他收入
+INCOME_CATEGORIES = ["工资", "奖金", "理财", "红包", "退款", "其他收入"]
+
+
+DEFAULT_INCOME_CATEGORY = "其他收入"
+
+
+INCOME_ICONS = {
+    "工资": "💰",
+    "奖金": "🏆",
+    "理财": "📈",
+    "红包": "🧧",
+    "退款": "↩️",
+    "其他收入": "➕",
+}
+
+
+INCOME_COLORS = [
+    "#10B981",  # 工资
+    "#059669",  # 奖金
+    "#0EA5E9",  # 理财
+    "#F43F5E",  # 红包
+    "#8B5CF6",  # 退款
+    "#9CA3AF",  # 其他收入
+]
+
+
+# 方向文案：后端 direction 用 expense / income，界面上叫「支出 / 入账」
+DIRECTION_LABELS = {"expense": "支出", "income": "入账"}
+
+
 APP_VERSION = "v0.1.0"
