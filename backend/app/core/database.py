@@ -82,6 +82,9 @@ def _upgrade_schema(cur: sqlite3.Cursor) -> None:
             "ALTER TABLE transaction_drafts "
             "ADD COLUMN direction TEXT NOT NULL DEFAULT 'expense'"
         )
+    # 视觉模型列：小票识别用的模型名，缺列时补上，值为空表示用默认视觉模型。
+    if not _column_exists(cur, "ai_settings", "vision_model"):
+        cur.execute("ALTER TABLE ai_settings ADD COLUMN vision_model TEXT")
     if not _index_exists(cur, "ix_transactions_occurred"):
         cur.execute(
             "CREATE INDEX IF NOT EXISTS ix_transactions_occurred "

@@ -410,8 +410,8 @@ class AiStatusResponse(BaseModel):
     configured: bool = Field(..., description="是否配置了可用的模型密钥")
     provider: str = Field(..., description="模型接入方式，当前固定为 openai（OpenAI 兼容接口）")
     model: str = Field(..., description="文本模型名")
-    vision_model: str = Field(..., description="视觉模型名；空串表示未启用图片识别")
-    vision_configured: bool = Field(..., description="图片识别是否可用（模型名与密钥都齐全）")
+    vision_model: str = Field(..., description="视觉模型名，小票识别使用；恒有默认值")
+    vision_configured: bool = Field(..., description="图片识别是否可用（有可用密钥即可用）")
     missing_config: list[str] = Field(
         default_factory=list,
         description="当前 provider 缺失的环境变量名；空列表表示配置齐全，AI 链路会真的走模型",
@@ -478,7 +478,8 @@ class AiSettingsOut(BaseModel):
 
     configured: bool = Field(..., description="是否已有可用密钥（数据库或环境变量）")
     provider: str = Field(..., description="模型接入方式，当前固定为 openai（OpenAI 兼容接口）")
-    model: str = Field(..., description="当前生效的模型名")
+    model: str = Field(..., description="当前生效的文本模型名")
+    vision_model: str = Field(..., description="当前生效的视觉模型名，小票识别使用")
     base_url: str = Field(..., description="当前生效的 OpenAI 兼容地址")
     key_masked: str | None = Field(
         None,
@@ -494,7 +495,7 @@ class AiSettingsOut(BaseModel):
 class AiSettingsUpdate(BaseModel):
     """PUT /settings/ai 的请求体。
 
-    api_key 必填；base_url 与 model 不传时沿用当前生效值。
+    api_key 必填；base_url、model 与 vision_model 不传时沿用当前生效值。
     """
 
     api_key: str = Field(
@@ -512,7 +513,13 @@ class AiSettingsUpdate(BaseModel):
     model: str | None = Field(
         None,
         max_length=100,
-        description="模型名；不传沿用当前值",
+        description="文本模型名；不传沿用当前值",
+        examples=["deepseek-flash"],
+    )
+    vision_model: str | None = Field(
+        None,
+        max_length=100,
+        description="视觉模型名，小票识别使用；不传沿用当前值",
         examples=["deepseek-flash"],
     )
 

@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS ai_settings (
   id INTEGER PRIMARY KEY,
   base_url TEXT,
   model TEXT,
+  vision_model TEXT, -- 小票识别的视觉模型名，与文本模型相互独立
   key_ciphertext TEXT,
   key_masked TEXT,
   updated_at TEXT

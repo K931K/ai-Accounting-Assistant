@@ -51,6 +51,7 @@ def _to_out(current: settings.AiSettings) -> AiSettingsOut:
         configured=bool(current["key_plain"]),
         provider="openai",
         model=current["model"],
+        vision_model=current["vision_model"],
         base_url=current["base_url"],
         key_masked=current["key_masked"],
         updated_at=current["updated_at"],
@@ -110,12 +111,13 @@ def get_ai_settings() -> AiSettingsOut:
     ),
 )
 def put_ai_settings(payload: AiSettingsUpdate) -> AiSettingsOut:
-    """加密保存密钥与可选的地址、模型名。
+    """加密保存密钥与可选的地址、文本模型名、视觉模型名。
 
     参数:
         payload.api_key: 明文密钥，去首尾空白后长度至少 8 位且不含空白字符。
         payload.base_url: 可选，OpenAI 兼容地址；为空时沿用当前值。
-        payload.model: 可选，模型名；为空时沿用当前值。
+        payload.model: 可选，文本模型名；为空时沿用当前值。
+        payload.vision_model: 可选，小票识别用的视觉模型名；为空时沿用当前值。
 
     异常:
         400 INVALID_API_KEY：密钥格式不合法；
@@ -125,8 +127,16 @@ def put_ai_settings(payload: AiSettingsUpdate) -> AiSettingsOut:
     api_key = _validate_api_key(payload.api_key)
     base_url = _validate_base_url(payload.base_url)
     model = payload.model.strip() if payload.model is not None else None
+    vision_model = (
+        payload.vision_model.strip() if payload.vision_model is not None else None
+    )
     try:
-        saved = settings.save(api_key, base_url=base_url, model=model or None)
+        saved = settings.save(
+            api_key,
+            base_url=base_url,
+            model=model or None,
+            vision_model=vision_model or None,
+        )
     except settings.SettingsSecretMissing as exc:
         raise ApiError(
             code="SETTINGS_SECRET_MISSING",

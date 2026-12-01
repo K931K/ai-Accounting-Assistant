@@ -201,7 +201,7 @@ def missing_config() -> list[str]:
 
 
 def vision_configured() -> bool:
-    """图片识别是否可用：有视觉模型密钥即可用（缺省回落到文本模型的密钥）。"""
+    """图片识别是否可用：视觉模型名恒有默认值，有可用密钥即可用。"""
     return bool(_vision_api_key())
 
 
@@ -226,7 +226,7 @@ def require_vision() -> None:
     """确认已接入视觉模型；没配置就抛 AiNotConfigured，由路由转成 400。"""
     if not vision_configured():
         raise AiNotConfigured(
-            "未接入视觉模型，无法识别小票：请配置 AI_API_KEY，或单独配置 AI_VISION_API_KEY"
+            "未接入视觉模型，无法识别小票：请先在设置页或 backend/.env 配置 AI_API_KEY"
         )
 
 
@@ -235,24 +235,29 @@ def model_name() -> str:
     return _settings_value("model") or os.getenv("AI_MODEL", "deepseek-flash")
 
 
-# ---- OCR / 视觉模型独立配置 ----
-# 三项都可以用环境变量单独指定，留空时回落到文本模型那一套，行为与改造前一致：
+# ---- OCR / 视觉模型配置 ----
+# 视觉模型与文本模型相互独立：默认用 core.settings.DEFAULT_VISION_MODEL，
+# 可以由设置页保存的值或 AI_VISION_MODEL 覆盖，不跟随 AI_MODEL 变化。
+# 地址与密钥可以单独指定，没单独配置时与服务共用同一套：
 #   AI_VISION_MODEL     视觉模型名，例如 qwen-vl-max、gpt-4o
 #   AI_VISION_BASE_URL  视觉模型的 OpenAI 兼容地址
 #   AI_VISION_API_KEY   视觉模型的密钥
-# 只配视觉不配文本时，记账/查账仍然不可用，但小票识别可以单独跑。
 def _vision_model_name() -> str:
-    """视觉模型名：AI_VISION_MODEL 优先，否则用文本模型名。"""
-    return os.getenv("AI_VISION_MODEL", "").strip() or model_name()
+    """视觉模型名：AI_VISION_MODEL 优先，其次设置页保存的值，最后用默认视觉模型。"""
+    return (
+        os.getenv("AI_VISION_MODEL", "").strip()
+        or _settings_value("vision_model")
+        or _settings.DEFAULT_VISION_MODEL
+    )
 
 
 def _vision_base_url() -> str:
-    """视觉模型的根地址：AI_VISION_BASE_URL 优先，否则用文本模型的地址。"""
+    """视觉模型的根地址：AI_VISION_BASE_URL 优先，否则与服务共用同一地址。"""
     return (os.getenv("AI_VISION_BASE_URL", "").strip() or _base_url()).rstrip("/")
 
 
 def _vision_api_key() -> str:
-    """视觉模型的密钥：AI_VISION_API_KEY 优先，否则用文本模型的密钥。"""
+    """视觉模型的密钥：AI_VISION_API_KEY 优先，否则与服务共用同一个密钥。"""
     return os.getenv("AI_VISION_API_KEY", "").strip() or _api_key()
 
 
@@ -349,7 +354,7 @@ def _call_openai(system: str, user: str, model: str, image: bytes, mime: str) ->
     """调用 OpenAI 兼容的 /chat/completions，返回模型输出的文本。
 
     image 非空时把图片作为 image_url 一起发送，用于小票识别；
-    图片与文本共用同一个模型和密钥。
+    视觉链路使用视觉模型自己的模型名、地址与密钥，三者都能单独覆盖。
     """
     if image:
         content: object = [
@@ -373,7 +378,7 @@ def _call_openai(system: str, user: str, model: str, image: bytes, mime: str) ->
     if _thinking_disabled():
         payload["thinking"] = {"type": "disabled"}
 
-    # 带图片时走视觉模型独立的地址与密钥；没单独配置就回落到文本模型那一套。
+    # 带图片时走视觉模型自己的地址与密钥；没单独配置时与服务共用。
     if image:
         api_key, base_url = _vision_api_key(), _vision_base_url()
     else:
@@ -532,7 +537,7 @@ def extract_json(
     logger.info(
         "模型调用完成 task=%s model=%s 修复=%s 耗时=%.2fs",
         task,
-        model_name(),
+        model,
         bool(hint),
         time.perf_counter() - started,
     )
