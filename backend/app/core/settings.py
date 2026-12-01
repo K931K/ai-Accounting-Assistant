@@ -26,19 +26,22 @@ logger = logging.getLogger(__name__)
 # 环境变量缺省值：与 client 的默认配置保持一致，来源为数据库或环境变量时都返回非空值。
 DEFAULT_MODEL = "deepseek-flash"
 DEFAULT_BASE_URL = "https://api.deepseek.com/v1"
+# 视觉模型缺省值：小票识别使用，与文本模型互不影响；
+# 换服务商时用设置页的「视觉模型」或 AI_VISION_MODEL 单独指定。
+DEFAULT_VISION_MODEL = "deepseek-flash"
 
 # 配置缓存的存活时间（秒）。设置页保存/删除后会立即刷新，这里的过期只影响外部直接改库。
 CACHE_TTL = 5.0
 
 # 单行表的读写语句：写入用 INSERT OR REPLACE 覆盖 id=1 这一行。
 _SELECT_SQL = (
-    "SELECT base_url, model, key_ciphertext, key_masked, updated_at "
+    "SELECT base_url, model, vision_model, key_ciphertext, key_masked, updated_at "
     "FROM ai_settings WHERE id = 1"
 )
 _REPLACE_SQL = (
     "INSERT OR REPLACE INTO ai_settings "
-    "(id, base_url, model, key_ciphertext, key_masked, updated_at) "
-    "VALUES (1, ?, ?, ?, ?, ?)"
+    "(id, base_url, model, vision_model, key_ciphertext, key_masked, updated_at) "
+    "VALUES (1, ?, ?, ?, ?, ?, ?)"
 )
 _DELETE_SQL = "DELETE FROM ai_settings WHERE id = 1"
 
@@ -53,6 +56,7 @@ class AiSettings(TypedDict):
 
     base_url: str
     model: str
+    vision_model: str
     key_plain: str | None
     key_masked: str | None
     updated_at: datetime | None
@@ -112,24 +116,26 @@ def _parse_updated_at(value: object) -> datetime | None:
     return parsed.astimezone(UTC)
 
 
-def _env_config() -> tuple[str, str, str]:
-    """读环境变量里的密钥、地址与模型名，返回 (key, base_url, model)。
+def _env_config() -> tuple[str, str, str, str]:
+    """读环境变量里的密钥、地址、文本模型与视觉模型，返回四元组。
 
-    地址与模型名有缺省值，因此返回的 base_url / model 恒为非空串；
+    地址与两个模型名都有缺省值，因此返回的 base_url / model / vision_model 恒为非空串；
     key 没配置时为空串，由调用方决定 source 是 env 还是 none。
     """
     key = os.getenv("AI_API_KEY", "").strip()
     base_url = os.getenv("AI_BASE_URL", DEFAULT_BASE_URL).strip().rstrip("/")
     model = os.getenv("AI_MODEL", DEFAULT_MODEL).strip()
-    return key, base_url or DEFAULT_BASE_URL, model or DEFAULT_MODEL
+    vision_model = os.getenv("AI_VISION_MODEL", "").strip() or DEFAULT_VISION_MODEL
+    return key, base_url or DEFAULT_BASE_URL, model or DEFAULT_MODEL, vision_model
 
 
 def _env_settings() -> AiSettings:
     """构造完全来自环境变量的生效配置。"""
-    key, base_url, model = _env_config()
+    key, base_url, model, vision_model = _env_config()
     return AiSettings(
         base_url=base_url,
         model=model,
+        vision_model=vision_model,
         key_plain=key or None,
         key_masked=mask_key(key) if key else None,
         updated_at=None,
@@ -149,9 +155,11 @@ def _row_to_settings(row: dict) -> AiSettings:
         return _env_settings()
     base_url = str(row.get("base_url") or "").strip().rstrip("/") or DEFAULT_BASE_URL
     model = str(row.get("model") or "").strip() or DEFAULT_MODEL
+    vision_model = str(row.get("vision_model") or "").strip() or DEFAULT_VISION_MODEL
     return AiSettings(
         base_url=base_url,
         model=model,
+        vision_model=vision_model,
         key_plain=key_plain,
         key_masked=str(row.get("key_masked") or "") or mask_key(key_plain),
         updated_at=_parse_updated_at(row.get("updated_at")),
@@ -224,12 +232,13 @@ def save(
     *,
     base_url: str | None = None,
     model: str | None = None,
+    vision_model: str | None = None,
 ) -> AiSettings:
-    """保存密钥与可选的地址、模型名，覆盖 id=1 这一行，返回保存后的生效配置。
+    """保存密钥与可选的地址、文本模型、视觉模型，覆盖 id=1 这一行。
 
     参数:
         api_key: 明文密钥；空串或 None 视为非法，不做加密入库。
-        base_url / model: 为空时沿用当前生效值（已有数据库配置或环境变量默认值）。
+        base_url / model / vision_model: 为空时沿用当前生效值（已有数据库配置或环境变量默认值）。
 
     异常:
         SettingsSecretMissing：APP_SECRET 未配置，无法加密；不产生半截写入。
@@ -242,6 +251,7 @@ def save(
     current = load()
     stored_base_url = (base_url or "").strip().rstrip("/") or current["base_url"]
     stored_model = (model or "").strip() or current["model"]
+    stored_vision_model = (vision_model or "").strip() or current["vision_model"]
     ciphertext = fernet.encrypt(key.encode("utf-8")).decode("ascii")
     masked = mask_key(key)
     # 入库精度到秒，返回内存值时也截到秒，保证 PUT 与随后 GET 的 updated_at 一致。
@@ -255,6 +265,7 @@ def save(
                 (
                     stored_base_url,
                     stored_model,
+                    stored_vision_model,
                     ciphertext,
                     masked,
                     updated_at.isoformat(timespec="seconds"),
@@ -267,6 +278,7 @@ def save(
     result = AiSettings(
         base_url=stored_base_url,
         model=stored_model,
+        vision_model=stored_vision_model,
         key_plain=key,
         key_masked=masked,
         updated_at=updated_at,

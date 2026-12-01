@@ -68,6 +68,10 @@ _PAGE = """<!doctype html>
     <label for="model">模型名（可选，留空沿用当前值）</label>
     <input id="model" type="text" placeholder="deepseek-flash">
 
+    <label for="vision_model">视觉模型（可选，留空沿用当前值）</label>
+    <input id="vision_model" type="text" placeholder="deepseek-flash">
+    <div class="hint">小票识别使用，需要该模型支持图片输入；留空则用当前生效的视觉模型。</div>
+
     <div class="actions">
       <button class="primary" id="save">保存</button>
       <button id="test">测试连通性</button>
@@ -102,7 +106,7 @@ function render(config) {
     ["是否可用", config.configured ? "是" : "否"],
     ["配置来源", { db: "数据库（页面保存）", env: "环境变量 (.env)", none: "未配置" }[config.source] || config.source],
     ["文本模型", config.model],
-    ["视觉模型", config.vision_model || config.model],
+    ["视觉模型", config.vision_model],
     ["Base URL", config.base_url],
     ["密钥掩码", config.key_masked || "—"],
   ];
@@ -113,9 +117,7 @@ function render(config) {
 
 async function load() {
   try {
-    const status = await request("GET", "/ai/status");
     const config = await request("GET", "/settings/ai");
-    config.vision_model = status.vision_model;
     render(config);
   } catch (error) {
     out("读取配置失败：" + error.message, "err");
@@ -128,6 +130,7 @@ $("save").onclick = async () => {
   const payload = { api_key: apiKey };
   if ($("base_url").value.trim()) payload.base_url = $("base_url").value.trim();
   if ($("model").value.trim()) payload.model = $("model").value.trim();
+  if ($("vision_model").value.trim()) payload.vision_model = $("vision_model").value.trim();
   try {
     await request("PUT", "/settings/ai", payload);
     $("api_key").value = "";

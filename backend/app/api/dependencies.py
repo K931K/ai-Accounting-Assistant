@@ -47,7 +47,10 @@ def call_ai(action: str, func: Callable[..., _T], *args, **kwargs) -> _T:
 
 
 def call_vision(func: Callable[..., _T], *args, **kwargs) -> _T:
-    """执行一次视觉模型调用，错误口径与 call_ai 一致。"""
+    """执行一次视觉模型调用，错误口径与 call_ai 一致。
+
+    调用失败时把模型名和上游原因一并带出，避免只给一句「请稍后重试」看不出是配置问题。
+    """
     try:
         client.require_vision()
         return func(*args, **kwargs)
@@ -56,6 +59,8 @@ def call_vision(func: Callable[..., _T], *args, **kwargs) -> _T:
     except client.AiUnavailable as exc:
         raise ApiError(
             code=_UNAVAILABLE_CODE,
-            message="视觉模型调用失败，请稍后重试或检查视觉模型配置",
+            message=(
+                f"视觉模型调用失败（模型 {client.vision_model_name()}）：{str(exc)[:200]}"
+            ),
             status_code=503,
         ) from exc
