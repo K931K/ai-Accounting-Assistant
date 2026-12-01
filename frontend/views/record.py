@@ -6,7 +6,15 @@ from datetime import date, datetime
 
 import streamlit as st
 
-from config import CATEGORIES, CATEGORY_ICONS, DEFAULT_CATEGORY, TZ
+from config import (
+    CATEGORIES,
+    CATEGORY_ICONS,
+    DEFAULT_CATEGORY,
+    DEFAULT_INCOME_CATEGORY,
+    INCOME_CATEGORIES,
+    INCOME_ICONS,
+    TZ,
+)
 from api_client import ApiError, api_post
 from formatting import to_cents, to_local, to_yuan
 from components import empty_state, flash
@@ -14,6 +22,7 @@ from components import empty_state, flash
 
 # 预览表单的字段名；实际控件 key 会拼上草稿 id 后缀，见 form_keys()
 FORM_FIELDS = (
+    "form_direction",
     "form_money",
     "form_total",
     "form_split",
@@ -49,6 +58,11 @@ def apply_draft(draft: dict) -> None:
     occurred = to_local(draft.get("occurred_at"))
     total = to_yuan(draft.get("amount_cents"))
     raw_text = (draft.get("raw_text") or "").strip()
+    # 「支出 / 入账」：后端草稿带 direction，默认支出
+    direction = draft.get("direction") or "expense"
+    st.session_state[keys["form_direction"]] = (
+        "入账" if direction == "income" else "支出"
+    )
     # 后端提示词约定：说「AA / 平分」且给了总价时，返回的 amount 已经是人均金额，
     # 所以这里默认按 1 人处理；要按人数重新分摊时由用户手动改「AA 分摊人数」。
     split = 1
@@ -77,9 +91,24 @@ def apply_draft(draft: dict) -> None:
         draft_date = date.today()
     st.session_state[keys["form_date"]] = draft_date
     category = draft.get("category")
-    st.session_state[keys["form_category"]] = (
-        category if category in CATEGORIES else DEFAULT_CATEGORY
+    categories = INCOME_CATEGORIES if direction == "income" else CATEGORIES
+    default_category = (
+        DEFAULT_INCOME_CATEGORY if direction == "income" else DEFAULT_CATEGORY
     )
+    st.session_state[keys["form_category"]] = (
+        category if category in categories else default_category
+    )
+
+
+def reset_for_direction(keys: dict[str, str]) -> None:
+    """切换「支出 / 入账」时重置类别与分摊，避免支出类别出现在收入里。"""
+    is_income = st.session_state.get(keys["form_direction"]) == "入账"
+    st.session_state[keys["form_category"]] = (
+        DEFAULT_INCOME_CATEGORY if is_income else DEFAULT_CATEGORY
+    )
+    st.session_state[keys["form_split"]] = 1
+    total = float(st.session_state.get(keys["form_total"], 0.0) or 0.0)
+    st.session_state[keys["form_money"]] = total
 
 
 def recalc_split(keys: dict[str, str]) -> None:
@@ -92,7 +121,7 @@ def recalc_split(keys: dict[str, str]) -> None:
 def handle_parse_text(text: str) -> None:
     """调用 /transactions/parse 解析一句话描述。"""
     if not text.strip():
-        st.warning("请先输入消费描述，例如「午饭 25」。")
+        st.warning("请先输入消费或收入描述，例如「午饭 25」或「收到红包 200」。")
         return
     try:
         draft = api_post("/transactions/parse", json={"text": text.strip()})
@@ -149,6 +178,25 @@ def render_draft_preview(draft: dict) -> None:
 
     keys = form_keys(draft)
 
+    # ---------- 支出 / 入账 ----------
+    direction_label = st.radio(
+        "账目类型",
+        ["支出", "入账"],
+        horizontal=True,
+        key=keys["form_direction"],
+        on_change=reset_for_direction,
+        args=(keys,),
+        help="入账用于工资、红包、退款等收入；预算和支出统计只算支出",
+    )
+    direction = "income" if direction_label == "入账" else "expense"
+    categories = INCOME_CATEGORIES if direction == "income" else CATEGORIES
+    category_icons = INCOME_ICONS if direction == "income" else CATEGORY_ICONS
+    default_category = (
+        DEFAULT_INCOME_CATEGORY if direction == "income" else DEFAULT_CATEGORY
+    )
+    if st.session_state.get(keys["form_category"]) not in categories:
+        st.session_state[keys["form_category"]] = default_category
+
     # ---------- 金额：大字输入 ----------
     st.caption("金额（元）")
     st.number_input(
@@ -162,38 +210,39 @@ def render_draft_preview(draft: dict) -> None:
         help="识别出的金额，可以直接修改",
     )
 
-    # ---------- AA 分摊 ----------
-    col_split, col_hint = st.columns([1, 2])
-    with col_split:
-        st.number_input(
-            "AA 分摊人数",
-            min_value=1,
-            max_value=999,
-            step=1,
-            key=keys["form_split"],
-            on_change=recalc_split,
-            args=(keys,),
-            help="默认 1（不分摊）；识别到 AA / 平摊时自动设为 2，最多 999 人",
-        )
-    with col_hint:
-        total = float(st.session_state.get(keys["form_total"], 0.0) or 0.0)
-        split = int(st.session_state.get(keys["form_split"], 1) or 1)
-        if split > 1 and total > 0:
-            st.caption(
-                f"识别总额 ¥{total:,.2f} ÷ {split} 人 = ¥{total / split:,.2f}"
+    # ---------- AA 分摊：只对支出有意义 ----------
+    if direction == "expense":
+        col_split, col_hint = st.columns([1, 2])
+        with col_split:
+            st.number_input(
+                "AA 分摊人数",
+                min_value=1,
+                max_value=999,
+                step=1,
+                key=keys["form_split"],
+                on_change=recalc_split,
+                args=(keys,),
+                help="默认 1（不分摊）；识别到 AA / 平摊时自动设为 2，最多 999 人",
             )
-        else:
-            st.caption("识别到「AA / 平摊」会自动按人数分摊，也可以手动改人数")
+        with col_hint:
+            total = float(st.session_state.get(keys["form_total"], 0.0) or 0.0)
+            split = int(st.session_state.get(keys["form_split"], 1) or 1)
+            if split > 1 and total > 0:
+                st.caption(
+                    f"识别总额 ¥{total:,.2f} ÷ {split} 人 = ¥{total / split:,.2f}"
+                )
+            else:
+                st.caption("识别到「AA / 平摊」会自动按人数分摊，也可以手动改人数")
 
     # ---------- 类别：图标网格 ----------
-    st.caption("消费类别")
+    st.caption("收入类别" if direction == "income" else "消费类别")
     selected_category = st.session_state[keys["form_category"]]
-    for row in (CATEGORIES[:4], CATEGORIES[4:]):
+    for row in (categories[:4], categories[4:]):
         cols = st.columns(len(row))
         for col, cat in zip(cols, row):
             with col:
                 if st.button(
-                    f"{CATEGORY_ICONS.get(cat, '📦')} {cat}",
+                    f"{category_icons.get(cat, '📦')} {cat}",
                     key=f"cat_{keys['form_money']}_{cat}",
                     type="primary" if cat == selected_category else "secondary",
                     width="stretch",
@@ -205,14 +254,15 @@ def render_draft_preview(draft: dict) -> None:
     col_date, col_merchant = st.columns(2)
     with col_date:
         st.date_input(
-            "消费日期" + ("　⚠️ 未识别" if "occurred_at" in missing else ""),
+            ("消费日期" if direction == "expense" else "日期")
+            + ("　⚠️ 未识别" if "occurred_at" in missing else ""),
             key=keys["form_date"],
             max_value=date.today(),
             help="不允许选择未来日期",
         )
     with col_merchant:
         st.text_input(
-            "商户（选填）",
+            "来源（选填）" if direction == "income" else "商户（选填）",
             key=keys["form_merchant"],
             max_chars=30,
             placeholder="可留空，自动记为「未填写」",
@@ -245,6 +295,7 @@ def render_draft_preview(draft: dict) -> None:
         "merchant": merchant,
         "occurred_at": occurred.isoformat(),
         "category": category,
+        "direction": direction,
         "note": st.session_state[keys["form_note"]].strip() or None,
     }
     try:
@@ -263,12 +314,12 @@ def render_draft_preview(draft: dict) -> None:
 def render_record_page() -> None:
     """页面 1：一句话记账 / 小票识别。"""
     st.header("📝 AI 智能记账")
-    st.caption("输入一句消费描述，或上传小票、支付截图；识别结果确认后再入库。")
+    st.caption("输入一句描述（支出或收入），或上传小票、支付截图；识别结果确认后再入库。")
 
     col_text, col_image = st.columns([3, 2])
     with col_text:
         text = st.text_input(
-            "消费描述", placeholder="午饭 25，和同事 AA", key="record_text"
+            "描述", placeholder="午饭 25，和同事 AA / 收到红包 200", key="record_text"
         )
         if st.button("🔍 识别文字", type="primary", key="parse_text_button"):
             handle_parse_text(text)

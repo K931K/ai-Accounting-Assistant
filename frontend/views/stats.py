@@ -8,7 +8,14 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from config import CATEGORIES, CATEGORY_COLORS, CATEGORY_ICONS
+from config import (
+    CATEGORIES,
+    CATEGORY_COLORS,
+    CATEGORY_ICONS,
+    INCOME_CATEGORIES,
+    INCOME_COLORS,
+    INCOME_ICONS,
+)
 from api_client import ApiError, api_delete, api_get
 from formatting import (
     export_csv,
@@ -94,16 +101,18 @@ def previous_period(
 
 
 @st.cache_data(ttl=120, show_spinner=False)
-def monthly_series(months: tuple[str, ...]) -> list[dict]:
-    """近若干个月的支出合计，供趋势图使用。
+def monthly_series(months: tuple[str, ...], direction: str) -> list[dict]:
+    """近若干个月的单方向合计（支出或收入），供对比图使用。
 
     后端没有「按月汇总」的接口，这里按月各查一次 /stats/category；
-    结果按 120 秒缓存，切换页面或拖动表单不会反复打后端。
+    结果按 120 秒缓存，方向作为缓存键的一部分。
     """
     rows: list[dict] = []
     for month in months:
         start, end = month_bounds(month)
-        data = api_get("/stats/category", params={"from": start, "to": end})
+        data = api_get(
+            "/stats/category", params={"from": start, "to": end, "direction": direction}
+        )
         rows.append(
             {"月份": month[5:], "全月": month, "金额": to_yuan(data.get("total_cents", 0))}
         )
@@ -159,7 +168,21 @@ def _clear_pick_day() -> None:
 def render_stats_page() -> None:
     """页面 3：账单明细 + 分类统计。"""
     st.header("📊 账单与统计")
-    st.caption("按时间范围查看消费构成与明细，可以在这里删除账单。")
+    st.caption("按时间范围查看支出或收入构成与明细，可以在这里删除账单。")
+
+    # ---------- 支出 / 收入 ----------
+    direction_label = st.radio(
+        "账目类型",
+        ["支出", "入账"],
+        horizontal=True,
+        key="stats_direction",
+        help="入账统计工资、红包、退款等收入；预算只与支出相关",
+    )
+    direction = "income" if direction_label == "入账" else "expense"
+    categories = INCOME_CATEGORIES if direction == "income" else CATEGORIES
+    category_icons = INCOME_ICONS if direction == "income" else CATEGORY_ICONS
+    palette = INCOME_COLORS if direction == "income" else CATEGORY_COLORS
+    direction_word = "收入" if direction == "income" else "支出"
 
     col_range, col_month = st.columns([3, 2])
     with col_range:
@@ -185,19 +208,26 @@ def render_stats_page() -> None:
 
     date_from, date_to = resolve_range(option, custom_start, custom_end, month_choice)
 
-    # ---------- 类型筛选：全部 + 七个类别 ----------
+    # ---------- 类型筛选：全部 + 当前方向的类别 ----------
     st.caption("类型筛选")
     selected = st.session_state.get("stats_category", "全部")
-    filter_options = ["全部"] + CATEGORIES
+    if selected not in ["全部"] + categories:
+        selected = "全部"
+        st.session_state["stats_category"] = selected
+    filter_options = ["全部"] + categories
     for start in (0, 4):
         row = filter_options[start : start + 4]
         cols = st.columns(len(row))
         for col, name in zip(cols, row):
             with col:
-                label = "🗂 全部" if name == "全部" else f"{CATEGORY_ICONS.get(name, '📦')} {name}"
+                label = (
+                    "🗂 全部"
+                    if name == "全部"
+                    else f"{category_icons.get(name, '📦')} {name}"
+                )
                 if st.button(
                     label,
-                    key=f"stats_cat_{name}",
+                    key=f"stats_cat_{direction}_{name}",
                     type="primary" if name == selected else "secondary",
                     width="stretch",
                 ):
@@ -206,7 +236,10 @@ def render_stats_page() -> None:
 
     # ---------- 分类统计 ----------
     try:
-        stats = api_get("/stats/category", params={"from": date_from, "to": date_to})
+        stats = api_get(
+            "/stats/category",
+            params={"from": date_from, "to": date_to, "direction": direction},
+        )
     except ApiError as exc:
         st.error(f"读取统计失败：{exc.message}")
         return
@@ -232,7 +265,8 @@ def render_stats_page() -> None:
         if prev_from and prev_to:
             try:
                 prev_total = api_get(
-                    "/stats/category", params={"from": prev_from, "to": prev_to}
+                    "/stats/category",
+                    params={"from": prev_from, "to": prev_to, "direction": direction},
                 ).get("total_cents", 0)
             except ApiError:
                 prev_total = None
@@ -240,8 +274,12 @@ def render_stats_page() -> None:
                 change_cents = total_cents - prev_total
                 delta = f"{change_cents / prev_total * 100:+.0f}%"
 
-    # ---------- 头部：共支出 + 环比（记账本风格） ----------
-    label = "共支出" if selected == "全部" else f"「{selected}」支出"
+    # ---------- 头部：总额 + 环比（记账本风格） ----------
+    label = (
+        f"共{direction_word}"
+        if selected == "全部"
+        else f"「{selected}」{direction_word}"
+    )
     sub_parts = [f"{count} 笔", f"{len(items)} 类"]
     if delta and change_cents is not None:
         arrow = "↑" if change_cents > 0 else "↓"
@@ -266,8 +304,8 @@ def render_stats_page() -> None:
             f"全部类别合计 {fmt_money(all_total_cents)}，下方构成仍显示全部类别并高亮选中项。"
         )
 
-    # 本月视图额外带上预算进度，和「预算管理」页呼应
-    if option == "本月":
+    # 本月视图额外带上预算进度，和「预算管理」页呼应（预算只针对支出）
+    if option == "本月" and direction == "expense":
         try:
             overview = api_get("/budgets", params={"month": month_options(1)[0]})
         except ApiError:
@@ -292,7 +330,7 @@ def render_stats_page() -> None:
                     ),
                 )
 
-    st.subheader("🍩 支出构成")
+    st.subheader(f"🍩 {direction_word}构成")
     if items:
         frame = pd.DataFrame(
             [
@@ -306,7 +344,7 @@ def render_stats_page() -> None:
                 for item in items
             ]
         )
-        color_scale = alt.Scale(domain=CATEGORIES, range=CATEGORY_COLORS)
+        color_scale = alt.Scale(domain=categories, range=palette)
         # 选中某个类别时把其余类别的图形变淡，保留整体分布
         opacity = (
             alt.value(1.0)
@@ -338,12 +376,8 @@ def render_stats_page() -> None:
         max_cents = max(item["total_cents"] for item in items) or 1
         for item in items:
             cat = item["category"]
-            color = (
-                CATEGORY_COLORS[CATEGORIES.index(cat)]
-                if cat in CATEGORIES
-                else "#9CA3AF"
-            )
-            icon = CATEGORY_ICONS.get(cat, "📦")
+            color = palette[categories.index(cat)] if cat in categories else "#9CA3AF"
+            icon = category_icons.get(cat, "📦")
             width = max(item["total_cents"] / max_cents * 100, 2.0)
             st.markdown(
                 f"""
@@ -391,6 +425,7 @@ def render_stats_page() -> None:
                 "from": iso_at(daily_start),
                 "to": iso_at(daily_end, time(23, 59, 59)),
                 "category": None if selected == "全部" else selected,
+                "direction": direction,
                 "limit": 100,
             },
         ).get("items") or []
@@ -431,7 +466,7 @@ def render_stats_page() -> None:
                     title=None,
                     axis=alt.Axis(labelAngle=0, labelOverlap=True),
                 ),
-                y=alt.Y("金额:Q", title="支出（元）"),
+                y=alt.Y("金额:Q", title=f"{direction_word}（元）"),
                 color=alt.condition(
                     alt.datum.今天, alt.value("#4F46E5"), alt.value("#C7D2FE")
                 ),
@@ -450,15 +485,15 @@ def render_stats_page() -> None:
         )
         st.altair_chart(daily_bars + daily_labels, width="stretch")
         scope = "全部类别" if selected == "全部" else f"「{selected}」"
-        st.caption(f"{daily_title[2:]}{scope}的每日支出，今天的柱子用深色标出。")
+        st.caption(f"{daily_title[2:]}{scope}的每日{direction_word}，今天的柱子用深色标出。")
     else:
-        empty_state("📅", "该月还没有账单", "记几笔之后这里会按天显示支出")
+        empty_state("📅", "该月还没有账单", f"记几笔之后这里会按天显示{direction_word}")
 
     # ---------- 月度对比 ----------
     st.divider()
     st.subheader("📆 月度对比（近 6 个月）")
     try:
-        series = monthly_series(tuple(month_options(6)[::-1]))
+        series = monthly_series(tuple(month_options(6)[::-1]), direction)
     except ApiError as exc:
         st.error(f"读取月度数据失败：{exc.message}")
         series = []
@@ -470,7 +505,7 @@ def render_stats_page() -> None:
             .mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
             .encode(
                 x=alt.X("月份:N", title=None, axis=alt.Axis(labelAngle=0)),
-                y=alt.Y("金额:Q", title="支出（元）"),
+                y=alt.Y("金额:Q", title=f"{direction_word}（元）"),
                 color=alt.condition(
                     alt.datum.月份 == current_month,
                     alt.value("#4F46E5"),
@@ -488,9 +523,9 @@ def render_stats_page() -> None:
             .encode(x=alt.X("月份:N"), y=alt.Y("金额:Q"), text=alt.Text("金额:Q", format=",.0f"))
         )
         st.altair_chart(bars + labels, width="stretch")
-        st.caption("本月用深色标出；月度合计为全部类别，不随类型筛选变化。")
+        st.caption(f"本月用深色标出；月度合计为全部类别，不随类型筛选变化（{direction_word}）。")
     else:
-        empty_state("📆", "还没有月度数据", "记几笔账之后，这里会按月对比支出")
+        empty_state("📆", "还没有月度数据", f"记几笔账之后，这里会按月对比{direction_word}")
 
     # ---------- 账单明细 ----------
     st.divider()
@@ -525,6 +560,7 @@ def render_stats_page() -> None:
                 "from": day_from,
                 "to": day_to,
                 "category": None if selected == "全部" else selected,
+                "direction": direction,
                 "limit": 100,
             },
         )
@@ -551,4 +587,6 @@ def render_stats_page() -> None:
         )
         render_delete_transaction(records)
     else:
-        empty_state("📒", "还没有账单", "先去「一句话记账」添加一笔")
+        empty_state(
+            "📒", "还没有账单", f"先去「一句话记账」记一笔{direction_word}"
+        )

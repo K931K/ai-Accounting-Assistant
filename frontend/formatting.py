@@ -62,16 +62,18 @@ def month_options(count: int = 12) -> list[str]:
 
 
 def transactions_frame(items: list[dict]) -> pd.DataFrame:
-    """把后端账目列表转成展示用的表格。"""
+    """把后端账目列表转成展示用的表格；收入在金额前加 +，支出加 -。"""
     if not items:
-        return pd.DataFrame(columns=["日期", "商户", "类别", "金额", "备注"])
+        return pd.DataFrame(columns=["日期", "方向", "商户", "类别", "金额", "备注"])
     return pd.DataFrame(
         [
             {
                 "日期": fmt_local(item.get("occurred_at"), "%Y-%m-%d %H:%M"),
+                "方向": "收入" if item.get("direction") == "income" else "支出",
                 "商户": item.get("merchant") or "-",
                 "类别": item.get("category") or "-",
-                "金额": fmt_money(item.get("amount_cents")),
+                "金额": ("+" if item.get("direction") == "income" else "-")
+                + fmt_money(item.get("amount_cents")),
                 "备注": item.get("note") or "",
             }
             for item in items
@@ -85,6 +87,7 @@ def export_csv(records: list[dict]) -> bytes:
         [
             {
                 "日期": fmt_local(row.get("occurred_at"), "%Y-%m-%d %H:%M"),
+                "方向": "收入" if row.get("direction") == "income" else "支出",
                 "商户": row.get("merchant") or "",
                 "类别": row.get("category") or "",
                 "金额(元)": to_yuan(row.get("amount_cents")),
