@@ -103,6 +103,43 @@ ai-Accounting-Assistant/
 
 ## 启动方式
 
+### 推荐：Docker Compose 一键启动
+
+Docker Desktop 安装并运行后，在项目根目录启动。首次启动前，确认 `backend/.env` 已准备好；若文件不存在，复制模板，已有文件时保留原文件：
+
+```powershell
+if (-not (Test-Path .\backend\.env)) {
+  Copy-Item .\backend\.env.example .\backend\.env
+}
+```
+
+通过前端「设置」页保存 API Key 时，需在 `backend/.env` 中配置稳定的 `APP_SECRET`；生成方法见下方「通过前端设置页配置 API Key」。`AI_API_KEY` 可以留空。
+
+在项目根目录执行一条命令构建并启动前后端：
+
+```powershell
+docker compose up --build -d
+```
+
+启动后访问 Streamlit 页面 `http://127.0.0.1:8501`；后端文档位于 `http://127.0.0.1:8000/docs`。查看运行状态和后端日志：
+
+```powershell
+docker compose ps
+docker compose logs -f api
+```
+
+停止服务：
+
+```powershell
+docker compose down
+```
+
+`ledger-data` 命名卷保存 SQLite 数据，`docker compose down` 会保留数据；避免使用 `docker compose down -v`，该参数会删除数据卷。
+
+提交前确认 [frontend/Dockerfile](frontend/Dockerfile)、[frontend/requirements.txt](frontend/requirements.txt) 和 [frontend/.dockerignore](frontend/.dockerignore) 已纳入版本控制；缺少这些文件时，干净克隆无法构建前端镜像。
+
+### 本地双终端启动（开发备用）
+
 后端（端口 8000）：
 
 ```powershell
@@ -112,7 +149,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-启动前先按下一节「接入大模型」把 `backend/.env` 准备好；应用启动时会自动建表。
+启动前若要通过前端「设置」页保存 API Key，先按下一节配置 `APP_SECRET`；`AI_API_KEY` 可以留空。应用启动时会自动建表。
 
 前端（端口 8501）：
 
@@ -120,26 +157,16 @@ python -m venv .venv
 cd frontend
 python -m venv .venv
 .\.venv\Scripts\pip.exe install streamlit pandas altair requests
-.\.venv\Scripts\python.exe -m streamlit run app.py
+.\.venv\Scripts\python.exe -m streamlit run app.py --server.address=127.0.0.1 --server.port=8501 --server.headless=true --browser.gatherUsageStats=false
 ```
 
 前端默认请求 `http://127.0.0.1:8000`，可用环境变量 `API_URL` 覆盖（例如后端换了端口时）。
 
 ## 接入大模型
 
-1. 打开 `backend/.env.example`，填写两项：
+推荐通过 Streamlit 前端的「设置」页输入和保存 API Key。使用页面配置时，`backend/.env` 里的 `AI_API_KEY` 可留空，`DB_PATH` 可使用默认值；SQLite 不需要单独安装数据库服务。
 
-   - `AI_API_KEY`：DeepSeek 密钥，在 https://platform.deepseek.com 申请；
-   - `DB_PATH`：SQLite 数据库文件位置，不填默认是 `backend/ledger.db`，不需要装数据库服务。
-
-2. 保存后把文件重命名为 `.env`（同在 `backend/` 目录，文件名以点开头）。
-   想保留模板的话，复制一份再改名。
-
-3. 重启后端：在后端终端按 `Ctrl + C` 停掉当前进程，再执行启动命令：
-
-   ```powershell
-   .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-   ```
+首次准备本地环境时，若 `backend/.env` 尚不存在，将 `backend/.env.example` 复制为 `backend/.env`。已有 `.env` 时保留原文件，只补齐需要的配置项。页面保存的密钥会加密写入 SQLite，详细步骤见下方「通过前端设置页配置 API Key」。
 
 接入模型后，项目可以完成以下功能：
 
@@ -153,7 +180,7 @@ python -m venv .venv
 确认接入是否成功：访问 `http://127.0.0.1:8000/ai/status`，`configured` 为 `true` 说明密钥已生效；
 或调用 `POST /transactions/parse`，返回的 `engine` 恒为 `llm`；没有接入模型时接口返回 400 `AI_NOT_CONFIGURED`，提示去配置密钥。
 
-想换模型或网关时，在 `.env` 里追加下面几项，平时不需要写：
+Base URL 和模型名可以在前端「设置」页修改。下表环境变量用于启动时的默认配置与环境变量兜底；已从页面保存的数据库配置优先。
 
 | 变量 | 默认值 | 作用 |
 |---|---|---|
@@ -162,47 +189,43 @@ python -m venv .venv
 | `AI_TIMEOUT` / `AI_RETRIES` | `15` / `1` | 单次请求超时（秒）与重试次数；对话里的工具循环另用更短的预算 |
 | `AI_THINKING` | 关闭思考 | 设 `on` 打开深度思考 |
 
-### 配置 API Key
+### 通过前端「设置」页配置 API Key
 
-除了在 `backend/.env` 里写死密钥，也可以从页面或接口填写并管理密钥：保存后加密存进数据库，
-后端所有模型调用立即改用这份配置，不需要重启。
+推荐在 Streamlit 前端输入和保存 API Key。密钥会加密写入当前部署的 SQLite 数据库，页面只显示掩码。页面配置优先于 `backend/.env` 中的 `AI_API_KEY`；使用本教程时，后者可以留空。
 
-1. 先给后端一个加密密钥：在 `backend/.env` 里补一行 `APP_SECRET`，值用下面的命令随机生成。
-   同一串要长期保留，换掉之后数据库里已保存的 API Key 将无法解密，需要在页面重新填一次。
+1. 先准备加密密钥。在 `backend/.env` 中设置 `APP_SECRET`。可在项目根目录运行以下命令生成随机值：
 
    ```powershell
-   cd backend
+   cd .\backend
    .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(48))"
    ```
 
-   把输出整行填到 `.env`：
+   将生成的值填入 `backend/.env`：
 
    ```text
-   APP_SECRET=生成的随机字符串
+   APP_SECRET=粘贴生成的随机字符串
    ```
 
-2. 启动后端后，打开 `http://127.0.0.1:8000/settings`，在后端自带的配置页里填 API Key，保存后立即生效，不需要重启。
-   Streamlit 前端也有「⚙️ 设置」页，做的是同一件事，两边改的是同一份配置。
+   `APP_SECRET` 必须长期保留；更换后，数据库中已有的 API Key 密文无法解密，需要在设置页重新保存。没有配置 `APP_SECRET` 时，设置页无法加密保存密钥。
 
-   ```http
-   PUT /settings/ai
-   Content-Type: application/json
+2. 按前面的「启动方式」启动后端和 Streamlit 前端，打开 `http://127.0.0.1:8501`，在左侧菜单选择「⚙️ 设置」。
 
-   {"api_key": "sk-...", "base_url": "https://api.deepseek.com/v1", "model": "deepseek-flash"}
-   ```
+3. 在「配置 API Key」区域填写密钥。Base URL 和模型名可以沿用默认值，也可以按模型服务商要求修改；点击「保存密钥」。保存后无需重启服务，页面会显示当前配置来源为「页面保存」。
 
-   `base_url` 与 `model` 不传时沿用当前值。
+   ![Streamlit 设置页中的 API Key 输入框、保存密钥与连通性测试按钮](docs/settings-api-key.png)
 
-3. 相关接口：
+4. 保存后点击「测试连通性」。页面会使用已保存的配置向模型服务发起一次最小请求；成功时会显示模型名称和耗时。该操作会调用外部模型服务，可能产生少量用量费用。
 
-   - `GET /settings`：后端自带的配置页（填写入口），页面里调用下面三个接口；
-   - `GET /settings/ai`：查看当前配置，只返回掩码（例如 `sk-…4f2a`），不回显明文密钥；
-   - `POST /settings/ai/test`：用当前密钥或请求体里的临时密钥发一次最小请求，返回是否成功、耗时与错误原因；
-   - `DELETE /settings/ai`：删除数据库里的配置，回落到 `.env` 的 `AI_API_KEY`。
+5. 可访问 `http://127.0.0.1:8000/ai/status` 确认 `configured` 为 `true`。如需更换密钥，在同一页面输入新密钥并保存；点击「清除已保存密钥」会删除数据库配置，并回退到 `backend/.env` 的 `AI_API_KEY`（若留空则恢复未配置状态）。
 
-配置优先级：数据库（页面 / 接口保存）优先，`backend/.env` 兜底；两处都没有密钥时
-`GET /ai/status` 的 `configured` 为 `false`，AI 相关接口会返回 400 并提示去配置密钥。
-数据库不可用时也会回落 `.env`，不影响主流程。
+相关接口：
+
+- `GET /settings/ai`：查看当前配置，只返回密钥掩码，不返回明文；
+- `POST /settings/ai/test`：测试当前配置或请求体中的临时密钥；
+- `DELETE /settings/ai`：清除数据库配置，回退到环境变量；
+- `GET /settings`：后端另有一个备用配置页，本教程使用 Streamlit 前端的「设置」页。
+
+配置优先级为数据库（页面 / 接口保存）高于 `backend/.env`。两处都没有密钥时，`GET /ai/status` 的 `configured` 为 `false`，AI 相关接口返回 400 并提示配置密钥；数据库读取失败时会回退到环境变量。
 
 ## 团队分工
 
@@ -255,7 +278,7 @@ python -m venv .venv
 | 导入导出闭环 | `POST /analytics/import` 导入 `sample.csv`，再 `GET /analytics/export` 下载，行数与 `sample.csv` 一致 |
 | 密钥不落明文 | `PUT /settings/ai` 后直接查库，`ai_settings.key_ciphertext` 是密文，接口只回掩码 |
 
-已知限制：所有 AI 功能（一句话记账、小票识别、自然语言查账、多轮对话）都依赖已接入的模型，未配置时接口返回 400 提示去配置；视觉模型可以与文本模型分开配置（`AI_VISION_*`）；分析的「趋势 / 按条件导出」目前只有后端接口，前端统计页用的是前端聚合实现；Docker 一键启动尚未完成（见下节）。
+已知限制：所有 AI 功能（一句话记账、小票识别、自然语言查账、多轮对话）都依赖已接入的模型，未配置时接口返回 400 提示去配置；视觉模型可以与文本模型分开配置（`AI_VISION_*`）；分析的「趋势 / 按条件导出」目前只有后端接口，前端统计页用的是前端聚合实现。Docker Compose 双容器已在当前工作区完成构建、健康检查与重启验证；前端 Docker 文件尚未纳入版本控制，干净克隆启动前需要先纳入这些配置。
 
 ## 待开发领域
 
@@ -266,7 +289,7 @@ python -m venv .venv
 | 设置前端 | 已完成：`/settings/ai` 密钥保存、连通性测试、清除与掩码展示，以及示例数据导入 | 支持多模型预设 |
 | 账单删除 | 前端已调用 `DELETE /transactions/{id}`，删除前二次确认 | 支持批量删除与撤销 |
 | 数据库 | 已接入 SQLite，启动时自动建表并补齐索引 | 补充迁移脚本，支持表结构调整与生产实例部署 |
-| Docker 部署 | Dockerfile 已准备 | 完成镜像构建、容器编排、环境变量与数据卷联调 |
+| Docker 部署 | 当前工作区的前后端 Compose 已完成构建、健康检查与重启验证；前端 Docker 文件受本机 Git exclude 规则影响 | 将配置纳入版本控制，并在干净克隆环境完成一键启动验收 |
 | AI 文本抽取 | 已接入大模型，输出 JSON 后统一校验；未配置密钥时接口提示去配置 | 补抽取准确率评测集，按错误类型迭代提示词 |
 | 小票/图片识别 | 图片交给 `deepseek-flash` 直接识别；识别失败时返回空草稿由用户补全 | 补真实小票样本，验证金额与日期识别率 |
 | 自然语言查账 | 后端 `/query/parse`、`/query/ask`：问句转类别与时间区间并直接返回结果 | 前端已接入 `/query/ask`，支持快捷问题 |
