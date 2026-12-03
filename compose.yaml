@@ -1,0 +1,42 @@
+services:
+  api:
+    build:
+      context: ./backend
+    image: ai-accounting-api:0.1.0
+    env_file:
+      - ./backend/.env
+    environment:
+      DB_PATH: /app/data/ledger.db
+      TZ: Asia/Shanghai
+    volumes:
+      - ledger-data:/app/data
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).read()"
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+    image: ai-accounting-web:0.1.0
+    environment:
+      API_URL: http://api:8000
+      TZ: Asia/Shanghai
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8501:8501"
+    restart: unless-stopped
+
+volumes:
+  ledger-data:
