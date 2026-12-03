@@ -15,6 +15,20 @@
 - Uvicorn
 - Streamlit（前端页面）
 
+## 架构简述
+
+```text
+浏览器（Streamlit）→ HTTP/JSON → FastAPI → SQLite 文件
+                                   ↘ OpenAI 兼容接口（文本 / 视觉）
+```
+
+- **前端**：`frontend/app.py` 单入口 + `views/` 六个页面，只通过 `api_client.py` 访问后端，不直接读写数据库。
+- **后端**：`backend/app` 分层为 `api/routes`（HTTP）、`operations.py`（原生 SQL）、`ai/`（抽取与对话）、`core/`（配置、数据库、错误、密钥）。
+- **存储**：SQLite 文件（`DB_PATH`），启动时按 `schema_sqlite.sql` 建表并补齐缺失列，不需要独立数据库服务。
+- **模型**：文本抽取、查账解析、小票识别、多轮对话共用一个 OpenAI 兼容客户端；密钥可来自 `.env` 或设置页（加密入库）。
+
+数据模型、关键流程与降级策略见 [`docs/design.md`](docs/design.md)。
+
 ## 当前进度
 
 版本：`v0.1.0`（2026-11）
@@ -79,6 +93,7 @@ ai-Accounting-Assistant/
 │   │   └── utils.py                # 时区校验、金额元分换算
 │   ├── schema_sqlite.sql           # 建表脚本，应用启动时读取执行
 │   ├── sample.csv                  # 示例流水，可通过 /analytics/import 导入演示
+│   ├── selfcheck.py                # 端到端自检脚本：健康、写入、统计、清理
 │   ├── .env.example                # 环境变量示例
 │   └── Dockerfile
 ├── frontend/                       # 前端页面
@@ -269,6 +284,7 @@ Base URL 和模型名可以在前端「设置」页修改。下表环境变量�
 
 | 项目 | 验证方式 |
 |---|---|
+| 端到端自检 | 后端启动后执行 `python backend/selfcheck.py --base-url http://127.0.0.1:8000`：健康检查 → 类别 → 写入一笔自检账目 → 统计可见 → 删除清理，全部输出 `[PASS]`、退出码 0 |
 | 自动建表 | 换空数据库文件启动后端，`GET /health` 返回 ok，表自动创建 |
 | 接口文档 | 启动后访问 `/docs`，记账 / 查账 / 小票 / 智能助手 / 统计 / 分析 / 设置 / 预算 / 元数据 / 运维 十组路由齐全 |
 | AI 接入状态 | `GET /ai/status` 的 `configured` 为 `true` 说明密钥生效 |
