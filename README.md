@@ -151,8 +151,6 @@ docker compose down
 
 `ledger-data` 命名卷保存 SQLite 数据，`docker compose down` 会保留数据；避免使用 `docker compose down -v`，该参数会删除数据卷。
 
-提交前确认 [frontend/Dockerfile](frontend/Dockerfile)、[frontend/requirements.txt](frontend/requirements.txt) 和 [frontend/.dockerignore](frontend/.dockerignore) 已纳入版本控制；缺少这些文件时，干净克隆无法构建前端镜像。
-
 ### 本地双终端启动（开发备用）
 
 后端（端口 8000）：
@@ -294,7 +292,7 @@ Base URL 和模型名可以在前端「设置」页修改。下表环境变量�
 | 导入导出闭环 | `POST /analytics/import` 导入 `sample.csv`，再 `GET /analytics/export` 下载，行数与 `sample.csv` 一致 |
 | 密钥不落明文 | `PUT /settings/ai` 后直接查库，`ai_settings.key_ciphertext` 是密文，接口只回掩码 |
 
-已知限制：所有 AI 功能（一句话记账、小票识别、自然语言查账、多轮对话）都依赖已接入的模型，未配置时接口返回 400 提示去配置；视觉模型可以与文本模型分开配置（`AI_VISION_*`）；分析的「趋势 / 按条件导出」目前只有后端接口，前端统计页用的是前端聚合实现。Docker Compose 双容器已在当前工作区完成构建、健康检查与重启验证；前端 Docker 文件尚未纳入版本控制，干净克隆启动前需要先纳入这些配置。
+已知限制：所有 AI 功能（一句话记账、小票识别、自然语言查账、多轮对话）都依赖已接入的模型，未配置时接口返回 400 提示去配置；视觉模型可以与文本模型分开配置（`AI_VISION_*`）；分析的「趋势 / 按条件导出」目前只有后端接口，前端统计页用的是前端聚合实现。Docker Compose 双容器已完成构建、健康检查与重启验证；前后端 Docker 配置均已纳入版本控制，干净克隆后按「启动方式」即可构建启动。
 
 ## 待开发领域
 
@@ -305,7 +303,7 @@ Base URL 和模型名可以在前端「设置」页修改。下表环境变量�
 | 设置前端 | 已完成：`/settings/ai` 密钥保存、连通性测试、清除与掩码展示，以及示例数据导入 | 支持多模型预设 |
 | 账单删除 | 前端已调用 `DELETE /transactions/{id}`，删除前二次确认 | 支持批量删除与撤销 |
 | 数据库 | 已接入 SQLite，启动时自动建表并补齐索引 | 补充迁移脚本，支持表结构调整与生产实例部署 |
-| Docker 部署 | 当前工作区的前后端 Compose 已完成构建、健康检查与重启验证；前端 Docker 文件受本机 Git exclude 规则影响 | 将配置纳入版本控制，并在干净克隆环境完成一键启动验收 |
+| Docker 部署 | 前后端 Compose 已完成构建、健康检查与重启验证，Docker 配置均已纳入版本控制 | 在干净克隆环境复验一键启动 |
 | AI 文本抽取 | 已接入大模型，输出 JSON 后统一校验；未配置密钥时接口提示去配置 | 补抽取准确率评测集，按错误类型迭代提示词 |
 | 小票/图片识别 | 图片交给 `deepseek-flash` 直接识别；识别失败时返回空草稿由用户补全 | 补真实小票样本，验证金额与日期识别率 |
 | 自然语言查账 | 后端 `/query/parse`、`/query/ask`：问句转类别与时间区间并直接返回结果 | 前端已接入 `/query/ask`，支持快捷问题 |
